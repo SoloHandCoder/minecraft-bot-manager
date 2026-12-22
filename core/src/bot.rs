@@ -1,0 +1,538 @@
+//! One bot: its connection, what it last looked like, its log and its script.
+//!
+//! Each connection runs on its own thread with its own copy of the game world.
+//! That costs some memory, but a crash or a slow server only affects one bot.
+
+use std::{
+    collections::VecDeque,
+    panic::AssertUnwindSafe,
+    sync::Arc,
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use azalea::{
+    Client, Event, StartClientOpts,
+    auto_reconnect::AutoReconnectDelay,
+    entity::inventory::Inventory,
+    prelude::Account,
+    protocol::{
+        address::ResolvableAddr,
+        packets::game::{ClientboundGamePacket, ClientboundMerchantOffers},
+    },
+    world::WorldName,
+};
+use parking_lot::Mutex;
+use tokio::{
+    sync::{broadcast, mpsc, watch},
+    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    auth,
+    script::{self, GameEvent, RunningScript},
+    store::Store,
+    types::*,
+};
+
+const LOG_LINES: usize = 500;
+const JOIN_TIMEOUT: Duration = Duration::from_secs(45);
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
+const RECONNECT_MIN: Duration = Duration::from_secs(5);
+const RECONNECT_MAX: Duration = Duration::from_secs(60);
+
+/// What scripts need from a live connection.
+#[derive(Clone)]
+pub struct Session {
+    pub client: Client,
+    pub offers: watch::Receiver<Option<Arc<ClientboundMerchantOffers>>>,
+    pub events: broadcast::Sender<GameEvent>,
+}
+
+struct Connection {
+    stop: CancellationToken,
+    thread: thread::JoinHandle<()>,
+}
+
+pub struct Bot {
+    pub id: String,
+    store: Store,
+    sink: EventSink,
+    config: Mutex<BotConfig>,
+    snapshot: Mutex<Snapshot>,
+    log: Mutex<VecDeque<LogLine>>,
+    connection: Mutex<Option<Connection>>,
+    session: Mutex<Option<Session>>,
+    script: Mutex<Option<RunningScript>>,
+}
+
+enum End {
+    /// The user asked for it.
+    Stopped,
+    Lost {
+        reason: String,
+        was_online: bool,
+    },
+    /// Trying again wouldn't help.
+    Failed(String),
+}
+
+impl Bot {
+    pub fn new(config: BotConfig, store: Store, sink: EventSink) -> Arc<Self> {
+        Arc::new(Self {
+            id: config.id.clone(),
+            snapshot: Mutex::new(Snapshot {
+                id: config.id.clone(),
+                ..Default::default()
+            }),
+            config: Mutex::new(config),
+            store,
+            sink,
+            log: Default::default(),
+            connection: Default::default(),
+            session: Default::default(),
+            script: Default::default(),
+        })
+    }
+
+    pub fn config(&self) -> BotConfig {
+        self.config.lock().clone()
+    }
+
+    pub fn set_config(&self, config: BotConfig) {
+        *self.config.lock() = config;
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot.lock().clone()
+    }
+
+    pub fn log_lines(&self) -> Vec<LogLine> {
+        self.log.lock().iter().cloned().collect()
+    }
+
+    pub fn log(&self, kind: LogKind, text: impl Into<String>) {
+        let line = LogLine {
+            at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            kind,
+            text: text.into(),
+        };
+        let mut log = self.log.lock();
+        if log.len() == LOG_LINES {
+            log.pop_front();
+        }
+        log.push_back(line.clone());
+        // Sent while locked so lines arrive in the order they were stored.
+        (self.sink)(CoreEvent::Log {
+            bot: self.id.clone(),
+            line,
+        });
+    }
+
+    /// Changes the snapshot and tells the window, but only if it differs.
+    fn update(&self, change: impl FnOnce(&mut Snapshot)) {
+        let mut snapshot = self.snapshot.lock();
+        let before = snapshot.clone();
+        change(&mut snapshot);
+        if *snapshot != before {
+            (self.sink)(CoreEvent::Snapshot {
+                snapshot: snapshot.clone(),
+            });
+        }
+    }
+
+    fn set_status(&self, status: Status, detail: Option<String>) {
+        self.update(|s| {
+            // Position, health and so on are stale once the bot isn't online.
+            *s = Snapshot {
+                id: s.id.clone(),
+                script: s.script.clone(),
+                status,
+                detail,
+                ..Default::default()
+            };
+        });
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.connection
+            .lock()
+            .as_ref()
+            .is_some_and(|c| !c.thread.is_finished())
+    }
+
+    pub fn connect(self: &Arc<Self>) {
+        let mut connection = self.connection.lock();
+        if let Some(c) = &*connection
+            && !c.thread.is_finished()
+            && !c.stop.is_cancelled()
+        {
+            return;
+        }
+        let previous = connection.take();
+        let stop = CancellationToken::new();
+        self.set_status(Status::Connecting, None);
+        let bot = self.clone();
+        let token = stop.clone();
+        let thread = thread::Builder::new()
+            .name(format!("bot-{}", self.id))
+            .spawn(move || {
+                // Never have two connections of the same bot at once.
+                if let Some(previous) = previous {
+                    let _ = previous.thread.join();
+                }
+                let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("a runtime can always be created");
+                    tokio::task::LocalSet::new().block_on(&runtime, bot.clone().run(token));
+                }));
+                if result.is_err() {
+                    bot.stop_script();
+                    *bot.session.lock() = None;
+                    let message = "The bot crashed. Connect it again to carry on.";
+                    bot.log(LogKind::Error, message);
+                    bot.set_status(Status::Offline, Some(message.into()));
+                }
+            })
+            .expect("threads can always be created");
+        *connection = Some(Connection { stop, thread });
+    }
+
+    /// Asks the bot to disconnect; the status changes once it has.
+    pub fn disconnect(&self) {
+        self.stop_script();
+        if let Some(connection) = &*self.connection.lock() {
+            connection.stop.cancel();
+        }
+    }
+
+    /// Disconnects and waits until the bot has left the server.
+    pub fn shut_down(&self) {
+        self.disconnect();
+        if let Some(connection) = self.connection.lock().take() {
+            let _ = connection.thread.join();
+        }
+    }
+
+    async fn run(self: Arc<Self>, stop: CancellationToken) {
+        let mut delay = RECONNECT_MIN;
+        loop {
+            self.set_status(Status::Connecting, None);
+            let end = self.play(&stop).await;
+            self.end_session().await;
+            let (reason, retry) = match end {
+                End::Stopped => {
+                    self.log(LogKind::Info, "Disconnected");
+                    self.set_status(Status::Offline, None);
+                    return;
+                }
+                End::Failed(reason) => (reason, false),
+                End::Lost { reason, was_online } => {
+                    if was_online {
+                        delay = RECONNECT_MIN;
+                    }
+                    (reason, self.config.lock().auto_reconnect)
+                }
+            };
+            self.log(LogKind::Error, &reason);
+            if !retry {
+                self.set_status(Status::Offline, Some(reason));
+                return;
+            }
+            let wait = delay.as_secs();
+            self.set_status(
+                Status::Reconnecting,
+                Some(format!("{reason} Trying again in {wait} seconds.")),
+            );
+            tokio::select! {
+                () = stop.cancelled() => {
+                    self.set_status(Status::Offline, None);
+                    return;
+                }
+                () = sleep(delay) => {}
+            }
+            delay = (delay * 2).min(RECONNECT_MAX);
+        }
+    }
+
+    async fn end_session(&self) {
+        self.stop_script();
+        // The script is using the connection, so let it finish first.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.script.lock().is_some() && Instant::now() < deadline {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let session = self.session.lock().take();
+        if let Some(session) = session {
+            session.client.disconnect();
+            sleep(Duration::from_millis(100)).await;
+            session.client.exit();
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Joins the server and stays until something ends the connection.
+    async fn play(self: &Arc<Self>, stop: &CancellationToken) -> End {
+        let config = self.config();
+        self.log(LogKind::Info, format!("Connecting to {}", config.server));
+        let lost = |reason: String| End::Lost {
+            reason,
+            was_online: false,
+        };
+
+        let account = match &config.login {
+            Login::Offline { username } => Account::offline(username),
+            Login::Microsoft { account } => tokio::select! {
+                () = stop.cancelled() => return End::Stopped,
+                result = auth::log_in(&self.store, account) => match result {
+                    Ok(account) => account,
+                    Err(e) => return End::Failed(e.to_string()),
+                },
+            },
+        };
+        let address = tokio::select! {
+            () = stop.cancelled() => return End::Stopped,
+            result = timeout(JOIN_TIMEOUT, config.server.as_str().resolve()) => match result {
+                Ok(Ok(address)) => address,
+                _ => return lost(format!("Couldn't find the server {}.", config.server)),
+            },
+        };
+
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let opts = StartClientOpts::new(account, address, Some(events_tx));
+        // We reconnect ourselves, so that it can be stopped and shown.
+        opts.ecs_lock
+            .write()
+            .remove_resource::<AutoReconnectDelay>();
+        let client = Client::start_client(opts).await;
+        let (offers_tx, offers) = watch::channel(None);
+        let (game, _) = broadcast::channel(256);
+        // Set before the bot is in the world so that every way out of this
+        // function closes the connection.
+        *self.session.lock() = Some(Session {
+            client: client.clone(),
+            offers,
+            events: game.clone(),
+        });
+
+        let me = client.username();
+        let mut online = false;
+        let mut health = 0.0;
+        let mut deadline = Instant::now() + JOIN_TIMEOUT;
+        let mut refresh = interval(Duration::from_millis(500));
+        refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let event = tokio::select! {
+                () = stop.cancelled() => return End::Stopped,
+                () = tokio::time::sleep_until(deadline) => {
+                    let reason = if online {
+                        "The server stopped responding."
+                    } else {
+                        "The server didn't let the bot in within 45 seconds."
+                    };
+                    return End::Lost { reason: reason.into(), was_online: online };
+                }
+                _ = refresh.tick() => {
+                    if online {
+                        self.refresh(&client);
+                    }
+                    continue;
+                }
+                event = events.recv() => event,
+            };
+            match event {
+                None => {
+                    return End::Lost {
+                        reason: "The connection closed.".into(),
+                        was_online: online,
+                    };
+                }
+                Some(Event::Spawn) => {
+                    if !online {
+                        online = true;
+                        self.log(LogKind::Info, "Joined the server");
+                        self.set_status(Status::Online, None);
+                    }
+                    self.refresh(&client);
+                }
+                Some(Event::Tick) if online => {
+                    deadline = Instant::now() + SILENCE_TIMEOUT;
+                    let now = client.health().unwrap_or(health);
+                    if now < health {
+                        let _ = game.send(GameEvent::Damage(health - now));
+                    }
+                    health = now;
+                }
+                Some(Event::AddPlayer(p)) if online && p.profile.name != me => {
+                    let _ = game.send(GameEvent::PlayerJoin(p.profile.name));
+                }
+                Some(Event::RemovePlayer(p)) if online && p.profile.name != me => {
+                    let _ = game.send(GameEvent::PlayerQuit(p.profile.name));
+                }
+                Some(Event::Chat(packet)) => {
+                    let (sender, message) = packet.split_sender_and_content();
+                    self.log(LogKind::Chat, packet.message().to_string());
+                    // The bot's own messages would make scripts answer
+                    // themselves. Nobody listening is fine.
+                    if sender.as_ref() != Some(&me) {
+                        let _ = game.send(GameEvent::Chat { sender, message });
+                    }
+                }
+                Some(Event::Death(_)) => {
+                    self.log(LogKind::Info, "Died and respawned");
+                    let _ = game.send(GameEvent::Death);
+                }
+                Some(Event::Packet(packet)) => {
+                    if let ClientboundGamePacket::MerchantOffers(p) = &*packet {
+                        let _ = offers_tx.send(Some(Arc::new(p.clone())));
+                    }
+                }
+                Some(Event::Disconnect(reason)) => {
+                    let reason = reason.map(|r| r.to_string()).filter(|r| !r.is_empty());
+                    return End::Lost {
+                        reason: match reason {
+                            Some(r) => format!("Kicked by the server: {r}"),
+                            None => "The connection closed.".into(),
+                        },
+                        was_online: online,
+                    };
+                }
+                Some(Event::ConnectionFailed(e)) => {
+                    return lost(format!("Couldn't connect to {}: {e}", config.server));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn refresh(&self, client: &Client) {
+        // Parts of this can be missing for a moment while changing worlds.
+        let position = client.position().ok().map(|p| [p.x, p.y, p.z]);
+        let health = client.health().unwrap_or_default();
+        let food = client.hunger().map(|h| h.food).unwrap_or_default();
+        let level = client.experience().map(|e| e.level).unwrap_or_default();
+        let dimension = client
+            .component::<WorldName>()
+            .ok()
+            .map(|w| short(&w.to_string()));
+        let mut players: Vec<String> = client
+            .tab_list()
+            .map(|list| list.values().map(|p| p.profile.name.clone()).collect())
+            .unwrap_or_default();
+        players.sort_by_key(|p| p.to_lowercase());
+        let (inventory, held_slot) = inventory(client).unwrap_or_default();
+        self.update(|s| {
+            s.position = position;
+            s.health = health;
+            s.food = food;
+            s.level = level;
+            s.dimension = dimension;
+            s.players = players;
+            s.inventory = inventory;
+            s.held_slot = held_slot;
+        });
+    }
+
+    fn live_session(&self) -> Result<Session> {
+        if self.snapshot.lock().status != Status::Online {
+            return Err(Error::invalid("Connect the bot first."));
+        }
+        self.session
+            .lock()
+            .clone()
+            .ok_or_else(|| Error::invalid("Connect the bot first."))
+    }
+
+    pub fn chat(&self, message: &str) -> Result<()> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Ok(());
+        }
+        // The server kicks clients that send more than this.
+        if message.chars().count() > 256 {
+            return Err(Error::invalid("Chat messages can be up to 256 characters."));
+        }
+        self.live_session()?.client.chat(message);
+        Ok(())
+    }
+
+    pub fn run_script(self: &Arc<Self>, name: &str, source: &str) -> Result<()> {
+        crate::check_syntax(source).map_err(Error::Invalid)?;
+        let session = self.live_session()?;
+        let mut running = self.script.lock();
+        if let Some(script) = &*running {
+            return Err(Error::invalid(format!(
+                "\"{}\" is still running. Stop it first.",
+                script.name
+            )));
+        }
+        self.log(LogKind::Info, format!("Started \"{name}\""));
+        self.update(|s| s.script = Some(name.to_owned()));
+        let bot = self.clone();
+        let done_name = name.to_owned();
+        *running = Some(script::start(
+            session,
+            name,
+            source,
+            {
+                let bot = self.clone();
+                Arc::new(move |text| bot.log(LogKind::Script, text))
+            },
+            move |outcome| {
+                match outcome {
+                    script::Outcome::Finished => {
+                        bot.log(LogKind::Info, format!("Finished \"{done_name}\""));
+                    }
+                    script::Outcome::Stopped => {
+                        bot.log(LogKind::Info, format!("Stopped \"{done_name}\""));
+                    }
+                    script::Outcome::Failed(e) => {
+                        bot.log(LogKind::Error, format!("\"{done_name}\" failed: {e}"));
+                    }
+                }
+                let mut running = bot.script.lock();
+                bot.update(|s| s.script = None);
+                *running = None;
+            },
+        ));
+        Ok(())
+    }
+
+    pub fn stop_script(&self) {
+        if let Some(script) = &*self.script.lock() {
+            script.stop.cancel();
+        }
+    }
+}
+
+/// Removes the `minecraft:` that starts nearly every name in the game.
+pub fn short(name: &str) -> String {
+    name.strip_prefix("minecraft:").unwrap_or(name).to_owned()
+}
+
+/// The bot's 36 main slots. Slots 0 to 8 are the hotbar.
+pub fn inventory(client: &Client) -> Option<(Vec<ItemView>, u8)> {
+    let inventory = client.component::<Inventory>().ok()?;
+    let menu = inventory.menu();
+    let all = menu.slots();
+    let mut items = Vec::new();
+    for (offset, index) in menu.player_slots_range().enumerate() {
+        // The game puts the hotbar last, players think of it as first.
+        let slot = (offset + 9) % 36;
+        let Some(item) = all.get(index).and_then(|i| i.as_present()) else {
+            continue;
+        };
+        items.push(ItemView {
+            slot,
+            name: short(&item.kind.to_string()),
+            count: item.count,
+        });
+    }
+    items.sort_by_key(|i| i.slot);
+    Some((items, inventory.selected_hotbar_slot))
+}

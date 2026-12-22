@@ -1,0 +1,23 @@
+[package]
+name = "botcore"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Pinned: Azalea's API changes with nearly every Minecraft release.
+azalea = { git = "https://github.com/azalea-rs/azalea", rev = "2eb043fc973200e4bc363c03a0d5c30958bc65b0", default-features = false, features = ["packet-event", "online-mode"] }
+futures = "0.3"
+rand = "0.10"
+parking_lot = "0.13"
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

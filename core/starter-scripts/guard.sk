@@ -1,0 +1,17 @@
+# Fights monsters that come close, and eats when hungry.
+
+options:
+	food: cooked beef
+
+every 5 ticks:
+	if bot's food is less than 14:
+		if bot has {@food}:
+			eat {@food}
+	set {_monster} to nearest monster within 10 blocks
+	{_monster} is set
+	# Creepers explode, so leave those alone.
+	{_monster} is not creeper
+	attack {_monster}
+
+on death:
+	say "I'll be back!"

@@ -1,0 +1,18 @@
+# Finds the nearest block of a kind, walks to it and mines it.
+
+options:
+	block: diamond ore
+	how many: 5
+
+on start:
+	loop {@how many} times:
+		set {_found} to nearest {@block} within 64 blocks
+		if {_found} is not set:
+			print "No {@block} nearby."
+			stop
+		print "Found {@block} at %{_found}'s position%"
+		mine {_found}
+		if it failed:
+			stop
+		collect items within 6 blocks
+	print "All done!"

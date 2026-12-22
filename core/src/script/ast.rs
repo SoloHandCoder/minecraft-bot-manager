@@ -1,0 +1,230 @@
+use super::value::Value;
+
+#[derive(Debug, Default)]
+pub struct Program {
+    pub triggers: Vec<Trigger>,
+    pub functions: Vec<Function>,
+}
+
+#[derive(Debug)]
+pub struct Trigger {
+    pub event: Event,
+    pub body: Vec<Line>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    Start,
+    Chat,
+    Death,
+    Damage,
+    PlayerJoin,
+    PlayerQuit,
+    /// In seconds.
+    Every(f64),
+}
+
+#[derive(Debug)]
+pub struct Function {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: Vec<Line>,
+}
+
+#[derive(Debug)]
+pub struct Line {
+    pub number: usize,
+    pub kind: Statement,
+}
+
+#[derive(Debug)]
+pub enum Statement {
+    If(Vec<(Cond, Vec<Line>)>, Vec<Line>),
+    While(Cond, Vec<Line>),
+    LoopTimes(Expr, Vec<Line>),
+    LoopList(Expr, Vec<Line>),
+    /// Stops the trigger unless it holds.
+    Require(Cond),
+    ExitLoop,
+    Continue,
+    Stop,
+    StopScript,
+    Return(Option<Expr>),
+    Call(Expr),
+
+    Set(VarRef, Expr),
+    Add(Expr, VarRef),
+    Remove(Expr, VarRef),
+    Delete(VarRef),
+
+    Say(Expr),
+    Whisper(Expr, Expr),
+    Print(Expr),
+    Wait(Expr),
+    WaitUntil(Cond, Option<Expr>),
+
+    GoTo {
+        target: Expr,
+        /// How far away it may stop.
+        range: Option<Expr>,
+        dig: bool,
+        limit: Option<Expr>,
+    },
+    Follow {
+        target: Expr,
+        distance: Option<Expr>,
+        time: Option<Expr>,
+    },
+    StopMoving,
+    Jump,
+    LookAt(Expr),
+    Mine(Expr),
+    Use(Expr),
+    Attack(Expr),
+    Collect(Option<Expr>),
+    Hold(Expr),
+    Eat(Expr),
+    UseHeld,
+    Drop(Amount),
+    Open(Expr),
+    CloseChest,
+    Take(Amount),
+    Put(Amount),
+    Buy {
+        what: Amount,
+        from: Expr,
+        max_price: Option<Expr>,
+    },
+    Sell {
+        what: Amount,
+        to: Expr,
+    },
+}
+
+#[derive(Debug)]
+pub enum Amount {
+    Everything,
+    AllOf(Expr),
+    Some(Expr),
+}
+
+#[derive(Debug)]
+pub struct VarRef {
+    pub local: bool,
+    /// The name, split at each `::`.
+    pub parts: Vec<Vec<Part>>,
+    /// Ends in `::*`.
+    pub list: bool,
+}
+
+/// A piece of text: either fixed, or worked out when the script runs.
+#[derive(Debug)]
+pub enum Part {
+    Fixed(String),
+    Expr(Expr),
+}
+
+#[derive(Debug)]
+pub enum Expr {
+    Const(Value),
+    Text(Vec<Part>),
+    Var(VarRef),
+    Math(Box<Expr>, char, Box<Expr>),
+    /// A number and the seconds in its unit.
+    Span(Box<Expr>, f64),
+    Items(Box<Expr>, String),
+    Place(Box<[Expr; 3]>),
+    Many(Vec<Expr>),
+    Bot,
+    EventValue(EventValue),
+    LoopValue(usize),
+    LoopIndex(usize),
+    Nearest(Find, Option<Box<Expr>>),
+    All(Find, Option<Box<Expr>>),
+    Player(Box<Expr>),
+    BlockAt(Box<Expr>),
+    /// A place some blocks higher (or lower).
+    Above(Box<Expr>, f64),
+    Distance(Box<Expr>, Box<Expr>),
+    Random(Box<Expr>, Box<Expr>, bool),
+    RandomOf(Box<Expr>),
+    CountCarried(Box<Expr>),
+    CountInChest(Box<Expr>),
+    Size(Box<Expr>),
+    ChestItems,
+    Trades(Box<Expr>),
+    FailureReason,
+    Prop(Prop, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EventValue {
+    Message,
+    Player,
+    Damage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Prop {
+    Health,
+    Food,
+    Level,
+    Position,
+    X,
+    Y,
+    Z,
+    Name,
+    Type,
+    Amount,
+    Profession,
+    Inventory,
+    HeldItem,
+    Result,
+    Price,
+    Left,
+    Length,
+    Lowercase,
+    Uppercase,
+}
+
+#[derive(Debug)]
+pub enum Find {
+    Block(String),
+    /// `None` finds any kind.
+    Entity(Option<String>),
+    Monster,
+    Villager(Option<String>),
+    Dropped(Option<String>),
+    /// A name that is only known when the script runs.
+    Named(Box<Expr>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Compare {
+    Is,
+    Greater,
+    Less,
+    AtLeast,
+    AtMost,
+}
+
+#[derive(Debug)]
+pub enum Cond {
+    /// True if it holds for any of the values on the right.
+    Compare(Expr, Compare, Vec<Expr>),
+    Contains(Expr, Expr),
+    IsSet(Expr),
+    Has(Expr),
+    HasRoom,
+    Holding(Expr),
+    Alive(Expr),
+    Within(Expr, Expr, Expr),
+    /// Out of 100.
+    Chance(Expr),
+    Worked,
+    Truthy(Expr),
+    Not(Box<Cond>),
+    And(Box<Cond>, Box<Cond>),
+    Or(Box<Cond>, Box<Cond>),
+}

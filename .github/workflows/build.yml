@@ -1,0 +1,59 @@
+name: Build app
+
+# Only runs when asked to or for a new version, since private repositories have
+# limited minutes.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Windows, bundle: nsis, ext: exe }
+          - { os: macos-latest, name: macOS, bundle: dmg, ext: dmg }
+          - { os: ubuntu-24.04, name: Linux, bundle: deb, ext: deb }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - run: rustup show
+      - run: npm ci
+      - run: cargo test -p botcore --locked
+      - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
+      # The website links to these names, so they stay the same every version.
+      - shell: bash
+        run: mv target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.ext }} "Minecraft-Bot-Manager-${{ matrix.name }}.${{ matrix.ext }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }} installer
+          path: Minecraft-Bot-Manager-*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$TAG" Minecraft-Bot-Manager-* --title "$TAG" --generate-notes
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}

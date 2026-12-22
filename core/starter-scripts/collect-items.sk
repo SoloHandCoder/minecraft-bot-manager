@@ -1,0 +1,6 @@
+# Keeps picking up items that are lying around.
+
+every 2 seconds:
+	bot has room
+	if nearest dropped item within 24 blocks exists:
+		collect items within 24 blocks

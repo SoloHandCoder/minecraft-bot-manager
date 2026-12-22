@@ -1,0 +1,64 @@
+# Getting started
+
+## What you need
+
+- A **Minecraft Java Edition 26.4.1** server that you own, or that allows bots.
+  Many public servers ban bots and the accounts used for them. Bedrock servers and
+  other versions don't work.
+- For most servers, a Microsoft account with Minecraft for each bot that is online
+  at the same time. A server with `online-mode=false` only needs a username.
+
+## Add a bot
+
+1. If your server needs Microsoft accounts, open **Accounts** and press **Sign in
+   with Microsoft**. You get a code to enter on Microsoft's website.
+2. Press **Add bot**, and enter a name and the server's address.
+3. Choose the account, or "Username only" for a server with `online-mode=false`.
+4. Press **Connect**. The bot shows its health, inventory and the chat.
+
+Tick several bots in the list to connect them, or run a script on them, together.
+
+## Run a script
+
+Choose a script on the bot's page and press **Run**. These come with the app:
+
+| Script | What it does |
+| --- | --- |
+| Find a block | Finds diamond ore and mines it |
+| Collect items | Picks up items that lie around |
+| Follow a player | Follows the nearest player |
+| Trade with a villager | Sells wheat to a farmer and buys bread |
+| Guard | Fights monsters and eats when hungry |
+| Chat commands | Lets players you choose give orders in chat |
+
+Open **Scripts** to change them or write your own. [Scripting](scripting.md)
+explains everything a script can do.
+
+## If something goes wrong
+
+**The bot can't connect.** Check that you can join the same address yourself, and
+that the server runs Minecraft 26.4.1.
+
+**It gets kicked straight away.** The reason is on the bot's page. If the server has
+a whitelist, add the bot to it. If it says the username couldn't be verified, the
+server needs a Microsoft account.
+
+**Windows or macOS warns about the app.** The installers aren't signed. On Windows,
+choose **More info**, then **Run anyway**. On macOS, open **System Settings**,
+**Privacy & Security**, and choose **Open Anyway**.
+
+**A script does nothing.** Look at the bot's activity: when an action can't be done,
+the line and the reason are there.
+
+## Your data
+
+Bots, scripts and accounts are files in the app's data folder, on your computer:
+
+| System | Folder |
+| --- | --- |
+| Windows | `%APPDATA%\com.solohandcoder.minecraft-bot-manager` |
+| macOS | `~/Library/Application Support/com.solohandcoder.minecraft-bot-manager` |
+| Linux | `~/.local/share/com.solohandcoder.minecraft-bot-manager` |
+
+`accounts.json` holds Microsoft sign-in tokens, unencrypted. Never share that file:
+anyone who has it can use those accounts.

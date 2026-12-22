@@ -1,0 +1,36 @@
+name: Publish website
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["docs/**", "site/**", "core/starter-scripts/**", ".github/workflows/website.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency: website
+
+jobs:
+  publish:
+    # GitHub's free plan only has Pages for public repositories.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+      - id: pages
+        uses: actions/deploy-pages@v4

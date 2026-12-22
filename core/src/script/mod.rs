@@ -1,0 +1,90 @@
+//! Scripts in plain English, in the style of Skript.
+//!
+//! Each script runs on its own thread, so one that never pauses can't freeze
+//! the bot it controls, and can always be stopped.
+
+mod ast;
+mod interp;
+mod lexer;
+mod names;
+mod parser;
+mod value;
+mod world;
+
+use std::{sync::Arc, thread};
+
+use tokio_util::sync::CancellationToken;
+
+pub use interp::GameEvent;
+
+use crate::bot::Session;
+
+/// Functions that call each other go deep into the stack.
+const STACK: usize = 64 * 1024 * 1024;
+
+pub type Print = Arc<dyn Fn(String) + Send + Sync>;
+
+pub struct RunningScript {
+    pub name: String,
+    pub stop: CancellationToken,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Finished,
+    Stopped,
+    Failed(String),
+}
+
+/// Reports the first mistake, with its line number.
+pub fn check_syntax(source: &str) -> Result<(), String> {
+    parser::parse(source).map(|_| ())
+}
+
+pub fn start(
+    session: Session,
+    name: &str,
+    source: &str,
+    print: Print,
+    done: impl FnOnce(Outcome) + Send + 'static,
+) -> RunningScript {
+    let stop = CancellationToken::new();
+    let running = RunningScript {
+        name: name.to_owned(),
+        stop: stop.clone(),
+    };
+    let source = source.to_owned();
+    thread::Builder::new()
+        .name("script".into())
+        .stack_size(STACK)
+        .spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let body = world::BotBody::new(session.clone(), print);
+                let outcome = run(&source, &stop, &body);
+                // Don't leave the bot walking or digging.
+                world::let_go(&session);
+                outcome
+            }))
+            .unwrap_or_else(|_| Outcome::Failed("the bot lost its connection".into()));
+            done(outcome);
+        })
+        .expect("threads can always be created");
+    running
+}
+
+fn run<B: interp::Body>(source: &str, stop: &CancellationToken, body: &B) -> Outcome {
+    let program = match parser::parse(source) {
+        Ok(program) => program,
+        Err(e) => return Outcome::Failed(e),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime can always be created");
+    runtime.block_on(async {
+        tokio::select! {
+            () = stop.cancelled() => Outcome::Stopped,
+            () = interp::run(&program, body) => Outcome::Finished,
+        }
+    })
+}

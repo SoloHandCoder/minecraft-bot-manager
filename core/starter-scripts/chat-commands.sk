@@ -1,0 +1,21 @@
+# Lets players tell the bot what to do in chat.
+# Only the players in this list are listened to.
+
+on start:
+	add "YourName" to {bosses::*}
+	print "Listening to %{bosses::*}%"
+
+on chat:
+	{bosses::*} contains player
+	if message is "come":
+		go to player
+	else if message is "drop everything":
+		drop everything
+	else if message is "how are you":
+		say "I have %bot's health% health and %bot's food% food."
+	else if message is "stop":
+		say "Bye!"
+		stop script
+
+on player join:
+	say "Welcome, %player%!"

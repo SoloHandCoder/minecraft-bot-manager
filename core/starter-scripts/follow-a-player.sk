@@ -1,0 +1,9 @@
+# Follows the nearest player until you press Stop.
+
+on start:
+	set {_player} to nearest player
+	if {_player} is not set:
+		print "There is no player nearby."
+		stop
+	say "Following you, %{_player}%!"
+	follow {_player} staying 3 blocks away

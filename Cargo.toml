@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["core", "src-tauri"]
+
+# Bots simulate physics and search for paths, which is far too slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

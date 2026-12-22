@@ -1,0 +1,253 @@
+# Scripting
+
+Scripts are written in plain English, in the style of
+[Skript](https://github.com/SkriptLang/Skript). If you have used Skript before you
+will feel at home, but this is a separate language with commands for bots, so
+scripts from a server won't run here unchanged.
+
+```sk
+on start:
+	loop 5 times:
+		mine nearest oak log
+		if it failed:
+			say "I can't find any more trees."
+			stop
+	say "I have %amount of oak logs% oak logs!"
+```
+
+## The basics
+
+- One instruction per line.
+- A line that ends with `:` starts a section. The lines that belong to it are
+  indented below it, with a tab or with spaces.
+- Anything after `#` is a note for people.
+- Capital letters don't matter.
+- Write blocks, items and mobs by name, singular or plural: `oak log`,
+  `oak logs`, `diamond pickaxe`, `zombies`.
+- Text goes between quotes. Put values inside it between percent signs:
+  `"I have %bot's health% health"`. Write `%%` for a real percent sign and `""`
+  for a quote.
+
+The editor points out mistakes and their line as you type.
+
+## When things happen
+
+| Line | Runs |
+| --- | --- |
+| `on start:` | Once, when you press Run |
+| `every 5 seconds:` | At the start, and again 5 seconds after it finishes. Also `ticks`, `minutes` and `hours` |
+| `on chat:` | When someone sends a message. Has `message` and `player` |
+| `on player join:` | When someone joins the server. Has `player` |
+| `on player quit:` | When someone leaves the server. Has `player` |
+| `on damage:` | When the bot loses health. Has `damage` |
+| `on death:` | When the bot has died |
+
+Lines outside any event run at the start, so a short script doesn't need
+`on start:`.
+
+A script ends when it has nothing left to do, at `stop script`, when you press
+**Stop**, or when the bot disconnects. One with `every` or a chat, join, quit,
+damage or death event keeps running.
+
+## If, else and conditions
+
+```sk
+if bot's health is less than 10:
+	eat bread
+else if bot has at least 5 diamonds:
+	say "I'm rich!"
+else:
+	jump
+```
+
+A condition on a line of its own stops the event there unless it is true:
+
+```sk
+on chat:
+	player is "Steve"
+	say "Hi Steve, only you get an answer."
+```
+
+| Condition | True when |
+| --- | --- |
+| `{x} is 5`, `{x} is not 5` | They are the same, or not |
+| `message is "yes" or "ok"` | It is any of these |
+| `{x} is greater than 5`, `less than`, `at least`, `at most` | Also `>`, `<`, `>=`, `<=` |
+| `message contains "hello"` | The text, or list, has it |
+| `{x} is set`, `nearest cow exists` | There is one |
+| `bot has 5 diamonds` | It carries at least that many |
+| `bot has room` | It has an empty slot |
+| `bot is holding diamond pickaxe` | |
+| `nearest zombie is within 5 blocks` | It is that close to the bot |
+| `nearest zombie is alive`, `is dead` | |
+| `chance of 25%` | One time in four |
+| `it worked`, `it failed` | The last action did, or didn't |
+
+Join conditions with `and` and `or`, and put `not` in front to turn one around.
+
+## Loops
+
+| Line | What it does |
+| --- | --- |
+| `loop 10 times:` | Repeats. `loop-number` counts from 1 |
+| `loop all oak logs within 20 blocks:` | Once for each. `loop-block` is the current one |
+| `loop {names::*}:` | Once for each thing in a list |
+| `while bot has room:` | Repeats as long as the condition is true |
+
+`loop-value` always works, and `loop-index` is its place in the list. `exit loop`
+leaves the loop and `continue` skips to the next round.
+
+## Variables
+
+```sk
+set {home} to bot's position
+add 1 to {visits}
+remove 1 from {visits}
+delete {home}
+
+add "Steve" to {friends::*}
+set {homes::%bot's name%} to bot's position
+```
+
+- `{home}` can be used by the whole script until it ends.
+- `{_home}`, with a `_`, belongs only to the event or function it is in.
+- `{friends::*}` is a list. `{friends::1}` is one thing in it.
+
+To put settings at the top, use options. They are filled in before the script runs:
+
+```sk
+options:
+	block: diamond ore
+
+on start:
+	mine nearest {@block}
+```
+
+## Actions
+
+The bot does one action at a time and waits until it is done. If one can't be done
+the reason goes to the bot's activity and the script carries on. Check for it with
+`if it failed:`; `failure reason` is the reason.
+
+### Moving
+
+| Line | What it does |
+| --- | --- |
+| `go to 100, 64, -20` | Walks there |
+| `go to nearest player` | Walks to a block, mob or player |
+| `go to {home} stopping 3 blocks away` | |
+| `go to {home} digging` | May break blocks on the way |
+| `go to {home} for up to 30 seconds` | Gives up after 2 minutes unless you say otherwise |
+| `follow nearest player` | Until the script stops. Add `for 5 minutes` or `staying 5 blocks away` |
+| `look at nearest player` | |
+| `jump` | |
+| `stop moving` | |
+
+### Blocks and mobs
+
+The bot walks up to things by itself.
+
+| Line | What it does |
+| --- | --- |
+| `mine nearest diamond ore` | Breaks it with the best tool in the hotbar |
+| `mine block below bot` | Also `block above`, and `block at 1, 2, 3` |
+| `use nearest lever` | Right-clicks a block or mob |
+| `attack nearest monster within 8 blocks` | Hits it once |
+
+### Talking
+
+| Line | What it does |
+| --- | --- |
+| `say "hello"` | Chats |
+| `send "hello" to "Steve"` | Sends a private message, using `/msg` |
+| `run command "/home"` | |
+| `print "hello"` | Writes to the bot's activity, which only you see |
+
+### Items
+
+| Line | What it does |
+| --- | --- |
+| `collect items within 16 blocks` | Walks to dropped items to pick them up |
+| `hold diamond pickaxe` | |
+| `eat bread` | Holds it and eats. `drink` works too |
+| `use held item` | Right-clicks with it |
+| `drop 5 dirt`, `drop all dirt`, `drop everything` | |
+| `open nearest chest` | Also barrels and other containers |
+| `take 10 iron ingots from chest` | From the open chest. Also `take all …` and `take everything` |
+| `put all cobblestone in chest` | |
+| `close chest` | |
+
+### Villagers
+
+| Line | What it does |
+| --- | --- |
+| `buy 5 bookshelves from nearest librarian` | Trades until it has that many more |
+| `buy 5 bread from nearest farmer for at most 2 emeralds` | Only if one trade costs no more than that |
+| `sell all wheat to nearest farmer` | Until it runs out, or the villager stops buying |
+
+```sk
+set {_villager} to nearest librarian
+loop trades of {_villager}:
+	print "%loop-trade%, %loop-trade's stock% left"
+```
+
+A trade also has a `result` and a `price`.
+
+### Waiting and stopping
+
+| Line | What it does |
+| --- | --- |
+| `wait 2 seconds` | |
+| `wait until bot's health is 20 for up to 1 minute` | Leave out `for up to` to wait as long as it takes |
+| `stop` | Ends this event |
+| `stop script` | Ends everything |
+
+## Values
+
+Bots only see the part of the world the server has sent them.
+
+| Value | What it is |
+| --- | --- |
+| `nearest oak log` | The nearest block or mob of a kind. Looks 64 blocks away; add `within 20 blocks` to change that |
+| `all cows within 30 blocks` | A list, nearest first |
+| `nearest player`, `nearest monster`, `nearest villager`, `nearest farmer` | |
+| `nearest dropped item`, `nearest dropped diamond` | |
+| `player named "Steve"` | A player the bot can see |
+| `bot's health`, `food`, `level`, `name`, `position`, `inventory`, `held item` | |
+| `nearest cow's health`, `position`, `x`, `y`, `z`, `name`, `type` | |
+| `nearest villager's job` | |
+| `amount of diamonds` | How many the bot carries |
+| `amount of diamonds in chest`, `items in chest` | In the open chest |
+| `size of {list::*}` | |
+| `block at 1, 2, 3`, `block below bot` | |
+| `distance to nearest cow`, `distance between {a} and {b}` | In blocks |
+| `random integer between 1 and 6`, `random element of {list::*}` | |
+| `uppercase of message`, `lowercase of message`, `length of message` | |
+
+Sums use `+`, `-`, `*`, `/` and `^`, with brackets. There are also `round(x)`,
+`floor(x)`, `ceil(x)`, `abs(x)`, `sqrt(x)`, `min(a, b)`, `max(a, b)`, `mod(a, b)` and
+`location(x, y, z)`.
+
+## Functions
+
+Give a name to lines you use more than once:
+
+```sk
+function store(item):
+	open nearest chest
+	put all {_item} in chest
+	close chest
+
+function double(n):
+	return {_n} * 2
+
+on start:
+	store("cobblestone")
+	print double(4)
+```
+
+## Scripts from other people
+
+Scripts can't reach your files, other programs or other websites. They can still
+make a bot chat, drop its items and run commands it has permission for, so read a
+script before you run it.

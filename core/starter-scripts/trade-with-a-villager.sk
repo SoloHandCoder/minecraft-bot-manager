@@ -1,0 +1,23 @@
+# Sells one thing to a villager and buys another.
+
+options:
+	villager: farmer
+	sell: wheat
+	buy: bread
+	how many: 6
+
+on start:
+	set {_villager} to nearest {@villager}
+	if {_villager} is not set:
+		print "There is no {@villager} nearby."
+		stop
+
+	# Show everything it offers.
+	loop trades of {_villager}:
+		print "%loop-trade% (%loop-trade's stock% left)"
+
+	if bot has {@sell}:
+		sell all {@sell} to {_villager}
+	buy {@how many} {@buy} from {_villager} for at most 5 emeralds
+	if it worked:
+		print "Bought {@how many} {@buy}."
