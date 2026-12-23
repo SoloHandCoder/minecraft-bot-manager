@@ -1,0 +1,116 @@
+button, input, select { font: inherit; color: inherit; min-height: 34px; border-radius: 5px; margin: 0; }
+button {
+  flex: none;
+  padding: 4px 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  background: var(--raised);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 120ms, color 120ms;
+}
+button:hover { background: #3c4239; }
+button:active { background: #272b25; }
+button.primary { color: #fff; background: var(--green); }
+button.primary:hover { background: #31903f; }
+button.primary:active { background: #226a2d; }
+button.danger { color: #fff; background: var(--red-deep); }
+button.danger:hover { background: #bd4034; }
+button[aria-disabled="true"] { color: #878e81; background: var(--card); cursor: default; }
+button[aria-busy="true"] { cursor: progress; opacity: 0.65; transition: opacity 120ms 150ms; }
+button.quiet { background: none; color: var(--soft); }
+button.quiet:hover { color: var(--text); background: var(--raised); }
+
+input:not([type="checkbox"], [type="radio"]), select {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 10px;
+  background: var(--deep);
+  border: 1px solid var(--edge);
+  text-overflow: ellipsis;
+}
+input::placeholder { color: #969d90; opacity: 1; }
+input:focus-visible, select:focus-visible { outline-offset: -1px; }
+input:disabled, select:disabled { color: #969d90; background: var(--card); border-color: var(--line); opacity: 1; }
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button { display: none; }
+input:not([type="checkbox"], [type="radio"]):user-invalid { border-color: var(--red); }
+select {
+  appearance: none;
+  padding-right: 30px;
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23b0b6aa' stroke-width='1.6'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 11px center;
+  border-color: transparent;
+  cursor: pointer;
+}
+select:hover:not(:disabled) { background-color: #3c4239; }
+option { background: var(--card); }
+
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  background: var(--deep) center no-repeat;
+  border: 1px solid #7c8576;
+  border-radius: 4px;
+  cursor: pointer;
+}
+input[type="checkbox"]:checked {
+  background-color: var(--green);
+  border-color: var(--green);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='10' fill='none' stroke='white' stroke-width='2'%3E%3Cpath d='m1 5 3.5 3.5L11 1.5'/%3E%3C/svg%3E");
+}
+input[type="checkbox"]:indeterminate {
+  background-color: var(--green);
+  border-color: var(--green);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='2'%3E%3Cpath fill='white' d='M0 0h10v2H0z'/%3E%3C/svg%3E");
+}
+.tick { display: flex; gap: 10px; cursor: pointer; }
+.tick input { margin-top: 2px; }
+
+/* One choice out of a few */
+.segments { display: inline-flex; padding: 2px; background: var(--deep); border: 1px solid var(--edge); border-radius: 6px; }
+.segments label { padding: 3px 13px; color: var(--soft); border-radius: 4px; cursor: pointer; transition: background-color 120ms; }
+.segments label:hover { color: var(--text); }
+.segments label:has(:checked) { color: var(--text); background: #434a3f; }
+.segments label:has(:focus-visible) { outline: 2px solid var(--green-soft); outline-offset: 1px; }
+.segments input { position: absolute; opacity: 0; pointer-events: none; }
+
+/* Start and stop */
+.bar { display: flex; align-items: center; gap: 10px 16px; }
+.controls { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; min-width: 0; }
+.group { display: flex; gap: 6px; min-width: 0; }
+.controls .group:first-child { flex: none; }
+.controls select { width: 230px; flex: 0 1 230px; }
+
+/* Status */
+.status { display: inline-flex; align-items: center; gap: 8px; }
+.status::before, .dot { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px #8a9284; transition: background-color 200ms, box-shadow 200ms; }
+.status[data-status="online"]::before, .dot { background: #5fc96c; box-shadow: none; }
+.status[data-status="connecting"]::before, .status[data-status="reconnecting"]::before { background: var(--amber); box-shadow: none; }
+
+/* Health and food, in ten pieces like in the game */
+.reading { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.meter {
+  --filled: 0%;
+  width: 98px;
+  height: 9px;
+  background: linear-gradient(var(--full), var(--full)) 0 / var(--filled) 100% no-repeat var(--rest);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px);
+  mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px);
+  transition: background-size 180ms ease-out;
+}
+.meter.health { --full: #e0564a; --rest: #4b2f2a; }
+.meter.food { --full: #c98d45; --rest: #463825; }
+.reading.low .amount { color: var(--red); }
+
+@media (max-width: 1000px) {
+  .controls { justify-content: flex-start; }
+  .controls .group:first-child { flex: none; }
+.controls select { width: 170px; flex-basis: 170px; }
+}
+@media (max-width: 900px) {
+  .bar { flex-wrap: wrap; }
+  .bar button { padding-inline: 11px; }
+}

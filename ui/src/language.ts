@@ -24,12 +24,12 @@ const skript = StreamLanguage.define({
 });
 
 const colours = HighlightStyle.define([
-  { tag: tags.comment, color: "#5d6659", fontStyle: "italic" },
-  { tag: tags.string, color: "#2a5f27" },
-  { tag: tags.variableName, color: "#8a4b00" },
-  { tag: tags.number, color: "#9c231c" },
-  { tag: tags.propertyName, color: "#274b9f", fontWeight: "700" },
-  { tag: tags.keyword, color: "#6b2a85" },
+  { tag: tags.comment, color: "#8fb786", fontStyle: "italic" },
+  { tag: tags.string, color: "#f0b48c" },
+  { tag: tags.variableName, color: "#f5d67a" },
+  { tag: tags.number, color: "#c3e6a0" },
+  { tag: tags.propertyName, color: "#7db8ff" },
+  { tag: tags.keyword, color: "#d9a5ff" },
 ]);
 
 /** Lines below one that ends in : belong to it. */
