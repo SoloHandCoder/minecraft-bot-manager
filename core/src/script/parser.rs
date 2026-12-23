@@ -15,6 +15,8 @@ use super::{
 mod act_syntax;
 #[path = "data_parse.rs"]
 mod data_parse;
+#[path = "move_syntax.rs"]
+mod move_syntax;
 #[path = "near_syntax.rs"]
 mod near_syntax;
 
@@ -546,6 +548,9 @@ impl Scope {
         if let Some(statement) = self.data_effect(line)? {
             return Ok(Some(statement));
         }
+        if let Some(statement) = self.move_effect(line)? {
+            return Ok(Some(statement));
+        }
         let Some(verb) = line.any_word() else {
             return Ok(None);
         };
@@ -857,6 +862,9 @@ impl Scope {
 
     /// Somewhere: `10, 64, -5` or anything that has a place.
     fn place(&mut self, line: &mut Phrase) -> Parsed<Expr> {
+        if let Some(place) = self.relative_place(line) {
+            return Ok(place);
+        }
         let start = line.at;
         let mut axes = Vec::new();
         for i in 0..3 {
@@ -962,6 +970,7 @@ impl Scope {
     fn owned(&mut self, line: &mut Phrase) -> Parsed<Expr> {
         let mut value = self.primary(line)?;
         loop {
+            value = self.offset_after(value, line)?;
             let (next, more) = self.data_suffix(value, line)?;
             value = next;
             if more {
@@ -971,6 +980,13 @@ impl Scope {
             {
                 value = self.ending(value, line)?;
             } else if line.sign("'s") {
+                value = match self.world_owned(value, line) {
+                    Ok(found) => {
+                        value = found;
+                        continue;
+                    }
+                    Err(value) => value,
+                };
                 let prop =
                     prop(line).ok_or_else(|| format!("didn't understand {}", line.rest()))?;
                 value = Expr::Prop(prop, Box::new(value));
@@ -1022,6 +1038,11 @@ impl Scope {
                 }
                 return Ok(value);
             }
+            Token::Sign("~") => {
+                return self
+                    .relative_place(line)
+                    .ok_or("write relative places like ~ ~1 ~".into());
+            }
             Token::Sign(_) => return Err(format!("didn't expect {}", line.rest())),
             Token::Word(word) => {
                 let slot = word.eq_ignore_ascii_case("slot") && !self.is_function("slot");
@@ -1052,6 +1073,9 @@ impl Scope {
         }
         if let Some(value) = self.data_phrase(line)? {
             return Ok(value);
+        }
+        if let Some(found) = self.world_phrase(line)? {
+            return Ok(found);
         }
         for (word, value) in [("true", true), ("false", false)] {
             if line.word(word) {
@@ -1298,6 +1322,9 @@ impl Scope {
         if line.word("not") {
             return Ok(Cond::Not(Box::new(self.cond_one(line)?)));
         }
+        if let Some(cond) = self.sky_cond(line) {
+            return Ok(cond);
+        }
         if line.one_of(&["it worked", "that worked"]) {
             return Ok(Cond::Worked);
         }
@@ -1340,6 +1367,10 @@ impl Scope {
     fn comparison(&mut self, left: Expr, line: &mut Phrase) -> Parsed<Cond> {
         let left = match self.data_comparison(left, line)? {
             Ok(condition) => return Ok(condition),
+            Err(left) => left,
+        };
+        let left = match self.world_comparison(left, line)? {
+            Ok(cond) => return Ok(cond),
             Err(left) => left,
         };
         let not = |negate: bool, c: Cond| if negate { Cond::Not(Box::new(c)) } else { c };
@@ -1461,7 +1492,7 @@ impl Scope {
 
     /// The right side, which may offer choices: `is "yes" or "ok"`.
     fn compared(&mut self, left: Expr, compare: Compare, line: &mut Phrase) -> Parsed<Cond> {
-        let mut choices = vec![self.expr(line)?];
+        let mut choices = vec![self.right_side(&left, line)?];
         loop {
             let start = line.at;
             if !(line.word("or") || line.sign(",")) {
@@ -1469,7 +1500,7 @@ impl Scope {
             }
             line.word("or");
             // In `x is 1 or y is 2` the `or` starts a new condition instead.
-            match self.expr(line) {
+            match self.right_side(&left, line) {
                 Ok(choice) if !starts_comparison(line) => choices.push(choice),
                 _ => {
                     line.at = start;

@@ -2,6 +2,7 @@ use super::{
     act_ast::{ActCond, ActEffect, ActEvent, ActExpr, ActProp},
     args::{Command, Type},
     data_ast::{DataCond, DataExpr, DataStatement},
+    move_ast::{Move, WorldCond, WorldExpr},
     near::{NearCond, NearExpr},
     value::Value,
 };
@@ -126,6 +127,7 @@ pub enum Statement {
         to: Expr,
     },
     Act(Box<ActEffect>),
+    Move(Box<Move>),
     Data(Box<DataStatement>),
 }
 
@@ -184,6 +186,7 @@ pub enum Expr {
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
     Act(ActExpr),
+    World(Box<WorldExpr>),
     Data(Box<DataExpr>),
     Near(Box<NearExpr>),
 }
@@ -261,6 +264,7 @@ pub enum Cond {
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
     Act(ActCond),
+    World(Box<WorldCond>),
     Data(Box<DataCond>),
     Near(Box<NearCond>),
 }

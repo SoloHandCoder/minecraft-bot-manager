@@ -11,6 +11,8 @@ mod groups;
 mod interp;
 mod item;
 mod lexer;
+mod light;
+mod move_ast;
 mod names;
 mod near;
 mod parser;
@@ -81,10 +83,10 @@ pub fn start(
         .stack_size(STACK)
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let body = world::BotBody::new(session.clone(), print);
+                let body = world::BotBody::new(session, print);
                 let outcome = run(&source, &stop, &body, &variables);
                 // Don't leave the bot walking or digging.
-                world::let_go_and_wait(&session);
+                body.finish();
                 outcome
             }))
             .unwrap_or_else(|_| Outcome::Failed("the bot lost its connection".into()));

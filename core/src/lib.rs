@@ -7,6 +7,7 @@ mod console;
 mod manager;
 mod script;
 mod store;
+mod surroundings;
 mod trade;
 mod types;
 

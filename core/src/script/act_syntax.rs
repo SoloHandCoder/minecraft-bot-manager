@@ -516,7 +516,6 @@ fn state(line: &mut Phrase) -> Option<(State, bool)> {
     const STATES: &[(&[&str], State, bool)] = &[
         (&["a baby", "baby"], State::Baby, true),
         (&["an adult", "adult"], State::Adult, true),
-        (&["on fire", "burning", "ignited"], State::OnFire, true),
         (&["tamed", "tame"], State::Tamed, true),
         (
             &["hostile", "a monster", "a hostile mob"],
@@ -524,10 +523,6 @@ fn state(line: &mut Phrase) -> Option<(State, bool)> {
             true,
         ),
         (&["a player"], State::Player, true),
-        (&["sneaking", "crouching"], State::Sneaking, true),
-        (&["sprinting"], State::Sprinting, true),
-        (&["swimming"], State::Swimming, true),
-        (&["gliding"], State::Gliding, true),
         (&["sleeping", "asleep"], State::Sleeping, true),
         (&["awake"], State::Sleeping, false),
         (&["sitting"], State::Sitting, true),
@@ -537,12 +532,8 @@ fn state(line: &mut Phrase) -> Option<(State, bool)> {
         (&["sheared"], State::Sheared, true),
         (&["charged"], State::Charged, true),
         (&["saddled"], State::Saddled, true),
-        (&["riding"], State::Riding, true),
         (&["damaged"], State::Damaged, true),
         (&["edible"], State::Edible, true),
-        (&["fully grown", "ripe"], State::Ripe, true),
-        (&["open", "opened"], State::Open, true),
-        (&["closed"], State::Open, false),
         (
             &["turned on", "switched on", "powered"],
             State::Powered,
@@ -673,8 +664,6 @@ impl Scope {
                 }
             }
             "ride" | "mount" => A::Ride(self.expr(line)?),
-            "dismount" => A::Dismount,
-            "get" if line.one_of(&["off", "down"]) => A::Dismount,
             "get" if line.phrase("out of bed") => A::WakeUp,
             "wake" if line.word("up") => A::WakeUp,
             "sleep" => {

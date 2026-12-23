@@ -655,6 +655,8 @@ fn runaway_text_and_lists_are_refused() {
     assert_eq!(log, ["Line 3: this text has become too long"]);
 }
 
+#[path = "move_tests.rs"]
+mod move_tests;
 #[test]
 fn things_around_a_place_are_found() {
     for (expr, expected) in [

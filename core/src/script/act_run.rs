@@ -84,7 +84,6 @@ pub enum Deed {
         target: Entity,
     },
     Ride(Entity),
-    Dismount,
     LeftClick([i32; 3]),
     Sleep(Option<[i32; 3]>),
     WakeUp,
@@ -352,7 +351,6 @@ impl<'p, B: Body> Run<'p, B> {
             }
             A::Tend { item, targets } => return self.tend(item, targets, frame).await,
             A::Ride(target) => Deed::Ride(self.entity(target, frame).await?),
-            A::Dismount => Deed::Dismount,
             A::LeftClick(target) => match self.target(target, frame).await? {
                 Value::Entity(e) => return body.attack(&e).await,
                 other => Deed::LeftClick(block_pos(&other)?),
@@ -707,7 +705,7 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     /// The id of a mob or player.
-    fn who(&self, value: &Value) -> Option<i32> {
+    fn id_of(&self, value: &Value) -> Option<i32> {
         match value {
             Value::Entity(e) => Some(e.id),
             Value::Text(name) => self.body.find_player(name).map(|e| e.id),
@@ -781,7 +779,7 @@ impl<'p, B: Body> Run<'p, B> {
         if prop == P::Lines {
             return texts(self.sign(of));
         }
-        let Some(id) = self.who(of) else {
+        let Some(id) = self.id_of(of) else {
             return Value::None;
         };
         match prop {
@@ -841,7 +839,7 @@ impl<'p, B: Body> Run<'p, B> {
                 match state {
                     State::Damaged => matches!(&value, Value::Stack(s) if s.damage > 0),
                     State::Edible => value.kind().is_some_and(|k| groups::fits(k, "#food")),
-                    State::Ripe | State::Open | State::Powered => {
+                    State::Ripe | State::Powered => {
                         let Ok(pos) = block_pos(&value) else {
                             return Ok(false);
                         };
@@ -853,9 +851,11 @@ impl<'p, B: Body> Run<'p, B> {
                     },
                     State::Player => match &value {
                         Value::Entity(e) => e.kind == "player",
-                        value => self.who(value).is_some(),
+                        value => self.id_of(value).is_some(),
                     },
-                    state => self.who(&value).is_some_and(|id| body.is(Some(id), *state)),
+                    state => self
+                        .id_of(&value)
+                        .is_some_and(|id| body.is(Some(id), *state)),
                 }
             }
         })
@@ -867,6 +867,6 @@ impl<'p, B: Body> Run<'p, B> {
             return Ok(Some(None));
         }
         let value = self.eval(who, frame).await?;
-        Ok(self.who(&value).map(Some))
+        Ok(self.id_of(&value).map(Some))
     }
 }

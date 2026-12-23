@@ -3,7 +3,13 @@
 //! Each connection runs on its own thread with its own copy of the game world.
 //! That costs some memory, but a crash or a slow server only affects one bot.
 
-use std::{collections::VecDeque, panic::AssertUnwindSafe, sync::Arc, thread, time::Duration};
+use std::{
+    collections::VecDeque,
+    panic::AssertUnwindSafe,
+    sync::{Arc, atomic::AtomicU32},
+    thread,
+    time::Duration,
+};
 
 use azalea::{
     Client, Event, StartClientOpts,
@@ -29,6 +35,7 @@ use crate::{
     auth,
     script::{self, GameEvent, RunningScript, Watch, Watcher},
     store::Store,
+    surroundings::Surroundings,
     types::*,
 };
 
@@ -46,6 +53,11 @@ pub struct Session {
     pub offers: watch::Receiver<Option<Arc<ClientboundMerchantOffers>>>,
     pub events: broadcast::Sender<GameEvent>,
     pub watch: Arc<Watch>,
+    pub surroundings: Arc<Mutex<Surroundings>>,
+    /// How many walks scripts have begun. Only the newest one goes on.
+    pub walks: Arc<AtomicU32>,
+    /// The address the user typed.
+    pub server: String,
 }
 
 type Joined = Box<dyn Fn(&Arc<Bot>) + Send + Sync>;
@@ -318,6 +330,7 @@ impl Bot {
         let (offers_tx, offers) = watch::channel(None);
         let (game, _) = broadcast::channel(256);
         let watch = Arc::new(Watch::default());
+        let surroundings = Arc::new(Mutex::new(Surroundings::default()));
         // Set before the bot is in the world so that every way out of this
         // function closes the connection.
         *self.session.lock() = Some(Session {
@@ -325,8 +338,11 @@ impl Bot {
             offers,
             events: game.clone(),
             watch: watch.clone(),
+            surroundings: surroundings.clone(),
+            walks: Default::default(),
+            server: config.server.clone(),
         });
-        let mut watcher = Watcher::new(watch, game.clone());
+        let mut watcher = Watcher::new(watch, game.clone(), surroundings);
 
         let me = client.username();
         let mut online = false;

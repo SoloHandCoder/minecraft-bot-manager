@@ -83,13 +83,12 @@ impl ActBody for Fake {
     fn is(&self, who: Option<i32>, state: State) -> bool {
         matches!(
             (who, state),
-            (Some(2), State::Baby) | (Some(5), State::Adult) | (None, State::Sneaking)
+            (Some(2), State::Baby) | (Some(5), State::Adult)
         )
     }
     fn block_is(&self, pos: [i32; 3], state: State) -> Option<bool> {
         match state {
             State::Ripe => self.block_at(pos)?.contains("wheat").then_some(pos[0] == 0),
-            State::Open => Some(true),
             _ => Some(false),
         }
     }
@@ -354,7 +353,6 @@ fn mobs_and_the_bot_can_be_checked() {
         ("nearest cow is not hostile", true),
         ("nearest player is a player", true),
         ("nearest cow is a player", false),
-        ("bot is sneaking", true),
         ("bot is not riding", true),
         ("bot is awake", true),
         ("nearest player is wearing golden helmet", true),
@@ -389,6 +387,7 @@ fn mobs_and_the_bot_can_be_checked() {
     for (expr, expected) in [
         ("custom name of nearest cow", "Bessie"),
         ("owner of nearest cow", "Steve"),
+        ("vehicle of nearest cow", "<none>"),
         ("bot's potion effects", "fire resistance 1 and speed 2"),
         ("bot's remaining air", "15 seconds"),
         ("armour points of bot", "7"),
@@ -420,7 +419,6 @@ fn mobs_are_tended_and_fought() {
         let did = does(line);
         assert!(did.contains(expected), "{line}: {did}");
     }
-    assert_eq!(does("dismount"), "Dismount");
     assert_eq!(does("block with shield for 2 seconds"), "Shield(2s)");
     assert_eq!(does("use held item for 1 second"), "UseHeldFor(1s)");
     let failed = play("feed nearest villager\nprint failure reason");

@@ -9,12 +9,15 @@ use std::{
 };
 
 use azalea::{
-    BlockPos, Client, Vec3,
+    BlockPos, Client, Vec3, WalkDirection,
     block::BlockStates,
     container::handle::ContainerHandle,
     core::entity_id::MinecraftEntityId,
     ecs::entity::Entity as EcsEntity,
-    entity::metadata::{Health, ItemItem, VillagerVillagerData},
+    entity::{
+        Position,
+        metadata::{Health, ItemItem, VillagerVillagerData},
+    },
     pathfinder::{
         PathfinderClientExt, PathfinderOpts,
         goals::{BlockPosGoal, Goal, RadiusGoal, ReachBlockPosGoal},
@@ -46,6 +49,8 @@ use crate::{
 #[path = "world_act.rs"]
 mod world_act;
 pub(super) use world_act::{find, own_gear, slots};
+#[path = "world_move.rs"]
+mod world_move;
 #[path = "world_near.rs"]
 mod world_near;
 
@@ -69,6 +74,7 @@ pub struct BotBody {
     /// How often the script said to stop moving. A walk that sees this change
     /// ends, since Azalea may never report that it has.
     stops: Cell<u32>,
+    legs: world_move::Legs,
 }
 
 /// Stops walking and digging. Azalea acts on this in its next update, and a
@@ -76,12 +82,8 @@ pub struct BotBody {
 fn let_go(session: &Session) {
     session.client.force_stop_pathfinding();
     session.client.left_click_mine(false);
-}
-
-/// Lets go and waits until that has happened, for when a script ends.
-pub fn let_go_and_wait(session: &Session) {
-    let_go(session);
-    std::thread::sleep(TICK * 3);
+    session.client.walk(WalkDirection::None);
+    session.client.set_jumping(false);
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -134,6 +136,7 @@ impl BotBody {
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             events: Mutex::new(session.events.subscribe()),
+            legs: world_move::Legs::new(session.walks.clone()),
             session,
             print,
             chest: RefCell::new(None),
@@ -151,12 +154,24 @@ impl BotBody {
 
     fn entities(&self, range: f64, keep: impl Fn(&Entity) -> bool) -> Vec<Entity> {
         let client = self.client();
-        let (Ok(here), Ok(nearest)) = (client.position(), client.nearest_entities::<()>()) else {
+        let world = client.component::<WorldName>().map(|name| name.clone());
+        let (Ok(here), Ok(world)) = (client.position(), world) else {
             return vec![];
         };
+        // Azalea's `nearest_entities` locks its world twice at once, which
+        // freezes the bot for good if something else wants to change it then.
+        let mut nearest: Vec<(EcsEntity, f64)> = {
+            let mut ecs = client.ecs.write();
+            let mut all = ecs.query::<(EcsEntity, &WorldName, &Position)>();
+            all.iter(&ecs)
+                .filter(|(_, name, _)| **name == world)
+                .map(|(id, _, pos)| (id, pos.distance_squared_to(here)))
+                .collect()
+        };
+        nearest.sort_by(|a, b| a.1.total_cmp(&b.1));
         nearest
             .into_iter()
-            .map(|e| e.id())
+            .map(|(id, _)| id)
             .filter(|id| *id != client.entity)
             .filter_map(|id| self.describe(id))
             .take_while(|e| vec3(e.pos).distance_to(here) <= range)
@@ -180,6 +195,7 @@ impl BotBody {
                 .position()
                 .is_ok_and(|p| goal.success(BlockPos::from(p)))
         };
+        let walk = self.legs.start();
         if arrived() {
             return true;
         }
@@ -194,15 +210,17 @@ impl BotBody {
         sleep(TICK * 2).await;
         let deadline = Instant::now() + limit;
         while !client.is_goto_target_reached() {
-            if self.stops.get() != stops {
+            if self.stops.get() != stops || self.legs.is_replaced(walk) {
                 return false;
             }
             if Instant::now() > deadline {
                 client.stop_pathfinding();
+                self.sneak_again();
                 return false;
             }
             sleep(TICK).await;
         }
+        self.sneak_again();
         // Let it land and settle before measuring.
         sleep(TICK * 2).await;
         arrived()
@@ -229,7 +247,10 @@ impl BotBody {
             let goal = RadiusGoal::new(pos, range.max(0.5) as f32);
             let arrived = self.walk(goal, walk.dig, step).await;
             let now = client.position().map_err(text)?;
-            if self.stops.get() != stops || (!arrived && now.distance_to(here) < 0.5) {
+            if self.stops.get() != stops
+                || self.legs.were_replaced()
+                || (!arrived && now.distance_to(here) < 0.5)
+            {
                 return Ok(false);
             }
         }
@@ -246,7 +267,7 @@ impl BotBody {
         if self.walk(goal, dig, limit).await {
             Ok(())
         } else {
-            Err("couldn't find a way there".into())
+            Err(self.legs.why())
         }
     }
 
@@ -438,13 +459,14 @@ impl Body for BotBody {
         if arrived {
             Ok(())
         } else {
-            Err("couldn't find a way there".into())
+            Err(self.legs.why())
         }
     }
 
     async fn follow(&self, target: &Entity, distance: f64, time: Duration) -> Did {
         let client = self.client();
         let started = Instant::now();
+        self.legs.start();
         let stops = self.stops.get();
         let mut missing_since = None;
         while started.elapsed() < time && self.stops.get() == stops {
@@ -476,13 +498,16 @@ impl Body for BotBody {
             sleep(Duration::from_millis(500)).await;
         }
         client.stop_pathfinding();
+        self.sneak_again();
         Ok(())
     }
 
     async fn stop_moving(&self) {
         self.stops.set(self.stops.get().wrapping_add(1));
+        self.legs.start();
         let_go(&self.session);
         sleep(TICK * 3).await;
+        self.sneak_again();
     }
 
     fn jump(&self) {
@@ -619,6 +644,7 @@ impl Body for BotBody {
         self.reach_block(pos, false, WALK_LIMIT).await?;
         client.look_at(pos.center());
         sleep(TICK * 2).await;
+        let _standing = self.stand().await;
         let handle = client
             .open_container_at(pos)
             .await

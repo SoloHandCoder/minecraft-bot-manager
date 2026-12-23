@@ -722,7 +722,7 @@ Since: 0.1.1
 stop (moving|walking|following|digging|mining)
 ```
 
-Ends any walking, following or digging, also when another event started it.
+Ends any walking, following, jumping or digging, also when another event started it.
 
 ### Stay
 
@@ -751,7 +751,7 @@ Since: 0.1.1
 (look|face) [at] %place%
 ```
 
-Turns to face something.
+Turns to face something. See also Look in a direction.
 
 ### A player
 
@@ -4731,6 +4731,1304 @@ command /dance [<times: integer = 3>]:
 			wait 1 second
 ```
 
+## Walk a way
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+(walk|move|sprint|run) %way% [%number% blocks|for %time%] [while (jumping|sprinting)]
+walk %number% blocks %way%
+```
+
+Walks straight on without looking for a path. A way is `forward`, `backwards`, `left`, `right`, `north`, `south-west` and so on. For a direction like `north` the bot turns there first. Without a number it goes 1 block. It fails if something is in the way.
+
+### Away from here
+
+```sk
+walk backwards 3 blocks
+```
+
+### By direction
+
+```sk
+walk 10 blocks north
+sprint south-east for 2 seconds
+```
+
+### Over a gap
+
+```sk
+sprint forward 6 blocks while jumping
+```
+
+## Go to column or height
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+(go|walk|move) to x %number% (and|,) z %number% [digging] [for (up to|at most) %time%]
+(go|walk|move) to (y|height) %number% [digging] [for (up to|at most) %time%]
+```
+
+Goes to a place when you only know part of it: anywhere above or below an x and z, or any place at a height.
+
+### Without knowing the height
+
+```sk
+go to x 250 and z -80
+```
+
+### Down to the diamonds
+
+```sk
+hold iron pickaxe
+go to y -58 digging for up to 5 minutes
+```
+
+## Start going to
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+start (going|walking|running|moving) to %place%
+... stopping %number% [blocks] away
+... digging
+... for (up to|at most) %time%
+```
+
+Like `go to`, but the script carries on right away. Another walk or `stop moving` ends it. Use `wait until bot stops moving` to wait for it after all.
+
+### Look around on the way
+
+```sk
+start going to {home}
+while bot is moving:
+	if nearest monster within 6 blocks exists:
+		stop moving
+		attack nearest monster
+	wait 5 ticks
+```
+
+### Wait for it later
+
+```sk
+start going to 100, 64, 100
+say "I'm on my way"
+wait until bot stops moving
+say "Here I am"
+```
+
+## Move away from
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+(move|walk|run|go|get) away from %place/entity% [until %number% blocks away] [for (up to|at most) %time%]
+flee from %place/entity% [until %number% blocks away] [for (up to|at most) %time%]
+```
+
+Runs until it is 16 blocks away, or as far as you say. Gives up after 30 seconds unless you say otherwise.
+
+### Creepers
+
+```sk
+every 5 ticks:
+	if nearest creeper within 6 blocks exists:
+		move away from nearest creeper
+```
+
+### Further
+
+```sk
+flee from nearest monster until 40 blocks away for up to 1 minute
+```
+
+## Stay near
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+stay within %number% blocks of %place/entity% [for %time%]
+stay near %place/entity% [for %time%]
+```
+
+Goes back whenever it gets too far away. `near` is within 5 blocks. Without a time it goes on until `stop moving`.
+
+### Guard a player
+
+```sk
+stay within 8 blocks of nearest player for 10 minutes
+```
+
+### Don't wander off
+
+```sk
+on start:
+	set {home} to bot's position
+	stay near {home}
+
+every 5 ticks:
+	attack nearest monster within 4 blocks
+```
+
+## Patrol
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+patrol [between] %places% [for %time%|%number% times|once]
+```
+
+Goes from place to place, then starts over. Places it can't get to are skipped. Without a time or number it goes on until `stop moving`.
+
+### Between two places
+
+```sk
+patrol between {gate} and {tower} for 10 minutes
+```
+
+### A list
+
+```sk
+add location(0, 64, 0) to {route::*}
+add location(20, 64, 0) to {route::*}
+add location(20, 64, 20) to {route::*}
+patrol {route::*} 3 times
+```
+
+## Circle
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+circle [around] %place/entity% [at %number% blocks] [for %time%|%number% times|once]
+```
+
+Walks in circles around something, also while it moves. 5 blocks away unless you say otherwise.
+
+### Around home
+
+```sk
+circle around {home} at 10 blocks 2 times
+```
+
+### Around a player
+
+```sk
+circle nearest player at 3 blocks for 1 minute
+```
+
+## Sneak
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+sneak [for %time%]
+(start|stop) (sneaking|crouching)
+```
+
+Holds the sneak key, or lets it go. It keeps sneaking until told to stop or until the script ends. When it sneaks, `walk forward` stops at the edge of a block instead of falling off. `go to` doesn't sneak on the way, but does again once it is there.
+
+### Say hi
+
+```sk
+loop 3 times:
+	sneak for 5 ticks
+	wait 5 ticks
+```
+
+### Quietly
+
+```sk
+start sneaking
+walk forward 5 blocks
+stop sneaking
+```
+
+## Sprint
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+(start|stop) (sprinting|running)
+```
+
+Makes `walk forward` run from now on. `go to` always runs where it can.
+
+### Run a bit
+
+```sk
+start sprinting
+walk north 20 blocks
+stop sprinting
+```
+
+### Only when it can
+
+```sk
+if bot's food is greater than 6:
+	start sprinting
+walk forward 10 blocks
+```
+
+## Jump more
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+jump %number% times
+jump for %time%
+jump %way%
+(start|stop) jumping
+```
+
+Jumps several times, or once in a direction. In water, `start jumping` keeps the bot afloat.
+
+### Be happy
+
+```sk
+jump 3 times
+```
+
+### Over a hole
+
+```sk
+jump forward
+```
+
+### Stay afloat
+
+```sk
+start jumping
+wait 10 seconds
+stop jumping
+```
+
+## Swim up
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+swim (up|to the surface)
+```
+
+Swims up until its head is above the water. It sinks again unless it keeps jumping.
+
+### Get some air
+
+```sk
+if bot is in water:
+	swim up
+```
+
+### Up and out
+
+```sk
+swim up
+start jumping
+go to {shore}
+```
+
+## Look in a direction
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+(look|face) (north|east|south|west|north-east|...)
+(look|face) (up|down|left|right|straight ahead)
+look at yaw %number% [and pitch %number%]
+```
+
+Turns the bot's head without needing something to look at. For yaw, 0 is south, 90 west, 180 north and 270 east. A pitch of -90 is straight up and 90 straight down.
+
+### To the north
+
+```sk
+look north
+```
+
+### Up at the sky
+
+```sk
+look up
+wait 1 second
+look straight ahead
+```
+
+### Exactly
+
+```sk
+look at yaw 45 and pitch -20
+```
+
+## Turn
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+turn (left|right|up|down) [%number% [degrees]]
+turn %number% [degrees] (left|right|up|down)
+turn around
+```
+
+Turns the bot's head from where it is looking now. 90 degrees unless you say otherwise.
+
+### Look around
+
+```sk
+loop 4 times:
+	turn right
+	wait 1 second
+```
+
+### A little
+
+```sk
+turn 15 degrees left
+turn around
+```
+
+## Dismount
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+dismount
+get off [the %vehicle%]
+stop riding
+```
+
+Gets off the horse, boat or minecart it is on.
+
+### Take a break
+
+```sk
+if bot is riding:
+	dismount
+```
+
+### After a while
+
+```sk
+use nearest minecart
+wait 10 seconds
+get off the minecart
+```
+
+## Change a coordinate
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+set (x|y|z)[-coordinate] of %variable% to %number%
+add %number% to (x|y|z)[-coordinate] of %variable%
+remove %number% from (x|y|z)[-coordinate] of %variable%
+(set|add|remove) ... (yaw|pitch) of bot ...
+```
+
+Changes one part of a place kept in a variable. With the bot's yaw or pitch it turns the bot.
+
+### A floor higher
+
+```sk
+set {_spot} to bot's position
+add 5 to y-coordinate of {_spot}
+go to {_spot}
+```
+
+### At sea level
+
+```sk
+set {_spot} to {home}
+set y of {_spot} to 63
+```
+
+### Turn slowly
+
+```sk
+loop 36 times:
+	add 10 to bot's yaw
+	wait 2 ticks
+```
+
+## Offset
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%number% blocks (above|below|in front of|behind) %place/entity%
+%number% blocks (left|right|north|east|south|west|north-east|...) of %place/entity%
+(block|location) [%number% [blocks]] (above|in front of|north of|...) %place/entity%
+```
+
+A place next to another one, or the block there. `in front of`, `behind`, `left of` and `right of` go by where the bot, player, mob or block is facing. You can also say `meters`.
+
+### What is ahead
+
+```sk
+if block in front of bot is not air:
+	mine block in front of bot
+```
+
+### Stand behind someone
+
+```sk
+go to 2 blocks behind nearest player
+```
+
+### Two at once
+
+```sk
+set {_corner} to 5 blocks north of 3 blocks east of {home}
+```
+
+### With block
+
+```sk
+print block 3 below bot
+```
+
+## Relative place
+
+Type: Type
+Since: 0.2.0
+
+```pattern
+~[%number%] ~[%number%] ~[%number%]
+```
+
+A place counted from the bot, as in the game's commands. `~` is the bot's own coordinate and `~5` is five more.
+
+### Five blocks east
+
+```sk
+go to ~5 ~ ~
+```
+
+### Straight down
+
+```sk
+mine ~ ~-1 ~
+```
+
+### Only the height is fixed
+
+```sk
+go to ~ 64 ~
+```
+
+## Vector
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+vector(%number%, %number%, %number%)
+%place% (+|-) %place%
+%place% (*|/) %number%
+```
+
+A step in x, y and z. Add it to a place, or make it longer by multiplying. Places can be added and taken away in the same way.
+
+### A step up
+
+```sk
+set {_top} to {home} + vector(0, 10, 0)
+```
+
+### Many steps
+
+```sk
+set {_step} to vector(1, 0, 0)
+loop 5 times:
+	mine {start} + {_step} * loop-value
+```
+
+### How far in each direction
+
+```sk
+print {home} - bot's position
+```
+
+## Exact coordinate
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+exact (x|y|z) of %place/entity%
+(x|y|z)(-coord|-coordinate) of %place/entity%
+```
+
+`x`, `y` and `z` are the numbers of the block something is in. With `exact` you get the decimals too.
+
+### With decimals
+
+```sk
+print "%exact x of bot%, %exact y of bot%"
+```
+
+### The block
+
+```sk
+print x-coord of bot
+```
+
+## Center and midpoint
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(center|middle) of %block/place%
+midpoint (of|between) %place% and %place%
+```
+
+The middle of the floor of a block, or the place halfway between two others.
+
+### Meet halfway
+
+```sk
+go to midpoint between bot and nearest player
+```
+
+### Middle of a block
+
+```sk
+look at center of nearest chest
+```
+
+## Horizontal and vertical distance
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(horizontal|vertical) distance (between|from) %place% (and|to) %place%
+(horizontal|vertical) distance to %place%
+```
+
+How far away something is without counting height, or counting only height.
+
+### On the map
+
+```sk
+print "%round(horizontal distance to {home})% blocks to go"
+```
+
+### Too deep
+
+```sk
+if vertical distance to {home} is greater than 50:
+	say "That is deep"
+```
+
+## Direction to
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+direction to %place%
+direction from %place% to %place%
+```
+
+Which way to go from one place to another: `north`, `north-east` and so on, or `up` and `down` if it is right above or below.
+
+### Give directions
+
+```sk
+say "The village is %direction to {village}% of here"
+```
+
+### Compare it
+
+```sk
+if direction from {home} to bot is north or north-west:
+	print "Up north"
+```
+
+## Facing
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+facing of %bot/entity/block%
+%bot/entity/block%'s facing
+```
+
+Which of `north`, `east`, `south` and `west` something faces. Some blocks can also face `up` or `down`.
+
+### Of the bot
+
+```sk
+if facing of bot is not north:
+	look north
+```
+
+### Of a block
+
+```sk
+print "The chest faces %nearest chest's facing%"
+```
+
+## Yaw and pitch
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(yaw|pitch) of %bot/entity%
+%bot/entity%'s (yaw|pitch)
+```
+
+Where someone looks, in degrees. Yaw goes from 0 to 360: 0 is south, 90 west, 180 north and 270 east. Pitch goes from -90, straight up, to 90, straight down.
+
+### Copy someone
+
+```sk
+look at yaw (yaw of nearest player) and pitch (pitch of nearest player)
+```
+
+### Is it looking down
+
+```sk
+if bot's pitch is greater than 60:
+	print "I see my feet"
+```
+
+## Target block
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[bot's] target block
+block bot is looking at
+```
+
+The block the bot is looking at, up to 128 blocks away. Not set if it looks at the sky.
+
+### Mine what it sees
+
+```sk
+look north
+if target block is stone:
+	mine target block
+```
+
+### Say it
+
+```sk
+print "I'm looking at %block bot is looking at%"
+```
+
+## Target entity
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[bot's] target entity
+(entity|mob|player) bot is looking at
+```
+
+The mob or player the bot is looking at, if no block is in between.
+
+### Who is there
+
+```sk
+if target entity is set:
+	say "Hello, %target entity%"
+```
+
+### Attack it
+
+```sk
+attack entity bot is looking at
+```
+
+## Blocks between two places
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all] [the] blocks within %place% and %place%
+[all] [the] blocks (between|from) %place% (and|to) %place%
+```
+
+`within` gives every block in the box between two corners. `between` gives the blocks on a straight line. Air counts too. Up to 100000 blocks, and only where the world is loaded.
+
+### Clear a room
+
+```sk
+loop all blocks within {corner1} and {corner2}:
+	if loop-block is not air:
+		mine loop-block
+```
+
+### Look for something
+
+```sk
+loop blocks within ~-5 ~-5 ~-5 and ~5 ~5 ~5:
+	if loop-block is chest:
+		print "A chest at %loop-block's position%"
+```
+
+### On a line
+
+```sk
+loop blocks between {a} and {b}:
+	print loop-block
+```
+
+## Highest block
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+highest block at %place%
+```
+
+The highest block at an x and z that isn't air.
+
+### Is there a roof
+
+```sk
+if y of highest block at bot is greater than bot's y:
+	print "There is something above me"
+```
+
+### On top
+
+```sk
+set {_top} to highest block at 100, 0, 100
+go to 1 block above {_top}
+```
+
+## Biome
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+biome (of|at) %place%
+%place%'s biome
+```
+
+The biome somewhere, such as `plains` or `snowy taiga`.
+
+### Of the bot
+
+```sk
+if bot's biome is desert or badlands:
+	say "It's hot here"
+```
+
+### Somewhere else
+
+```sk
+print biome at 100, 64, 100
+```
+
+## Light level
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+light level (of|at) %place%
+(sky|block) light level (of|at) %place%
+```
+
+How bright a place is, from 0 to 15. Light from the sky counts as it is at noon. Monsters appear where the block light is 0 and little light comes from the sky.
+
+### Find dark spots
+
+```sk
+if block light level at bot is 0:
+	say "We need a torch here"
+```
+
+### Under the open sky
+
+```sk
+if sky light level of bot is 15:
+	print "Nothing above me"
+```
+
+## Chunk
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+chunk (of|at) %place%
+```
+
+The x and z of the chunk a place is in, as text.
+
+### Same chunk
+
+```sk
+if chunk of bot is chunk of {home}:
+	print "Close to home"
+```
+
+### Which one
+
+```sk
+print "Chunk %chunk of bot%"
+```
+
+## Block state
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+age of %block%
+[block] state %text% of %block%
+```
+
+Something the game keeps about a block, by the name shown on the F3 screen. Numbers, true or false, or text.
+
+### How far has it grown
+
+```sk
+print "%age of nearest wheat% of 7"
+```
+
+### Any state
+
+```sk
+if state "half" of nearest oak door is "lower":
+	print "The lower half"
+```
+
+## Time in world
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+time in world
+hour of day
+time in world in ticks
+days in world
+```
+
+The time in the game: as text such as `18:30`, as a number of hours, in ticks from 0 to 23999 where 0 is 6:00, or the number of days since the world began.
+
+### Tell the time
+
+```sk
+on chat:
+	if event-message is "time?":
+		say "It is %time in world%"
+```
+
+### Go home in the evening
+
+```sk
+every 10 seconds:
+	if hour of day is greater than 17:
+		go to {home}
+```
+
+### Days
+
+```sk
+say "This is day %days in world%"
+```
+
+## Weather
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+weather [in world]
+```
+
+`clear`, `rain` or `thunder`.
+
+### Report it
+
+```sk
+print "The weather is %weather%"
+```
+
+### Compare it
+
+```sk
+if weather is rain:
+	go to {home}
+```
+
+## Difficulty
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+difficulty [of world]
+```
+
+`peaceful`, `easy`, `normal` or `hard`.
+
+### Safe
+
+```sk
+if difficulty is peaceful:
+	say "No monsters here"
+```
+
+### Report it
+
+```sk
+print difficulty
+```
+
+## Online players
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all] online players
+number of online players
+```
+
+The names of everyone on the server, also those far away and the bot itself.
+
+### Greet everyone
+
+```sk
+loop online players:
+	if loop-player is not bot's name:
+		send "Hi!" to loop-player
+```
+
+### How many
+
+```sk
+if number of online players is greater than 10:
+	print "It's busy"
+```
+
+## Ping
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+ping of %player%
+%bot/player%'s ping
+```
+
+How long messages between a player and the server take, in milliseconds. The server updates it now and then.
+
+### Slow connection
+
+```sk
+if bot's ping is greater than 300:
+	print "The connection is slow"
+```
+
+### Someone else's
+
+```sk
+print ping of nearest player
+```
+
+## Server address
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+server address
+ip of [the] server
+```
+
+The address the bot connected to, as you typed it.
+
+### Write it down
+
+```sk
+print "Playing on %server address%"
+```
+
+### One script for two servers
+
+```sk
+if server address contains "example":
+	run command "/survival"
+```
+
+## Vehicle
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[bot's] vehicle
+```
+
+What the bot is riding. Not set if it isn't riding anything.
+
+### What is it
+
+```sk
+print bot's vehicle
+```
+
+### Is it a horse
+
+```sk
+if bot's vehicle is horse:
+	say "Giddy up"
+```
+
+## Is day, night or raining
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+it (is|isn't|is not) (day|night)
+it (is|isn't|is not) (raining|thundering|clear)
+time in world is [not] (day|night)
+```
+
+True at that time of day or in that weather. It is night while players can sleep in beds, from about 18:32 to 5:28.
+
+### Hide at night
+
+```sk
+every 10 seconds:
+	if it is night:
+		go to {home}
+```
+
+### Wait for the sun
+
+```sk
+wait until it is day
+say "Good morning"
+```
+
+### Weather
+
+```sk
+if it is raining and it isn't thundering:
+	say "Just a little rain"
+```
+
+## Block is solid, liquid or loaded
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%block/place% is [not] (solid|passable|air|liquid|transparent)
+%block/place% is [not] loaded
+```
+
+`solid` blocks can't be walked through and `passable` ones can. A place that is too far away isn't loaded, and the bot can't know what is there.
+
+### Careful steps
+
+```sk
+if block in front of bot is passable:
+	if block below 1 block in front of bot is solid:
+		walk forward 1 block
+```
+
+### Lava ahead
+
+```sk
+if block in front of bot is liquid:
+	turn around
+```
+
+### Close enough to know
+
+```sk
+if {mine} is not loaded:
+	go to {mine}
+```
+
+## Block is grown, open or powered
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%block% is [not] [fully] grown
+%block% is [not] (open|closed)
+%block% is [not] (powered|lit|waterlogged)
+```
+
+Checks the state of a crop, door, lever, lamp and so on.
+
+### Harvest
+
+```sk
+loop all wheat within 10 blocks:
+	if loop-block is fully grown:
+		mine loop-block
+```
+
+### Close the door
+
+```sk
+if nearest oak door is open:
+	use nearest oak door
+```
+
+### Is it on
+
+```sk
+if nearest lever is not powered:
+	use nearest lever
+```
+
+## Can see
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+bot (can|can't|cannot) see %place/block/entity%
+bot has line of sight to %place/block/entity%
+```
+
+True if no solid block is in between, however the bot has turned its head. It sees through glass. The same as `is visible`.
+
+### Only what it sees
+
+```sk
+if bot can see nearest monster:
+	attack nearest monster
+```
+
+### Hide
+
+```sk
+if bot can't see nearest player:
+	say "Where did you go?"
+```
+
+## Can reach
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+bot (can|can't|cannot) reach %place/block/entity%
+```
+
+True if there is a way to walk there without digging. It takes up to 2 seconds to find out, and only works where the world is loaded.
+
+### Before going
+
+```sk
+if bot can reach nearest diamond ore:
+	mine nearest diamond ore
+```
+
+### Ask for help
+
+```sk
+if bot cannot reach {home}:
+	say "I'm stuck"
+```
+
+## Is moving, sneaking or in water
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%bot/entity% is [not] (moving|falling|sneaking|sprinting|swimming|gliding|riding)
+%bot/entity% is [not] (on the ground|in water|in lava|burning)
+bot is [not] (jumping|climbing)
+bot stops moving
+```
+
+What the bot, a player or a mob is doing right now. `burning` can also be written `on fire`.
+
+### Put out the fire
+
+```sk
+if bot is burning:
+	go to nearest water
+```
+
+### Wait for the walk to end
+
+```sk
+start going to {home}
+wait until bot stops moving
+print "Done"
+```
+
+### Sneak along
+
+```sk
+every 5 ticks:
+	if nearest player is sneaking:
+		start sneaking
+	else:
+		stop sneaking
+```
+
+## Is online
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%player% is [not] (online|offline)
+```
+
+True if a player is on the server, no matter how far away.
+
+### Wait for a friend
+
+```sk
+wait until "Steve" is online
+send "Hi!" to "Steve"
+```
+
+### Keep out
+
+```sk
+if "Alex" is offline:
+	say "Alex isn't here"
+```
+
 ## On respawn
 
 Type: Event
@@ -6351,17 +7649,16 @@ tame nearest horse
 ride nearest horse
 ```
 
-## Ride and dismount
+## Ride
 
 Type: Effect
 Since: 0.2.0
 
 ```pattern
 (ride|mount) %entity%
-(dismount|get off)
 ```
 
-Gets on a horse, boat, minecart or saddled pig, or off it again. The bot can't steer what it rides.
+Gets on a horse, boat, minecart or saddled pig. Get off with `dismount`. The bot can't steer what it rides.
 
 ### A boat trip
 
@@ -7046,31 +8343,6 @@ if nearest zombie is a baby:
 	print "Careful, those are fast"
 ```
 
-## Is on fire
-
-Type: Condition
-Since: 0.2.0
-
-```pattern
-%entity% is [not] (on fire|burning)
-```
-
-If the bot, a mob or a player burns.
-
-### Get out
-
-```sk
-if bot is on fire:
-	go to nearest water
-```
-
-### Wait for the sun
-
-```sk
-if nearest zombie is burning:
-	wait 5 seconds
-```
-
 ## Is tamed
 
 Type: Condition
@@ -7149,31 +8421,6 @@ if nearest player is wearing elytra:
 	say "Nice wings!"
 ```
 
-## Is sneaking, sprinting or swimming
-
-Type: Condition
-Since: 0.2.0
-
-```pattern
-%entity% is [not] (sneaking|sprinting|swimming|gliding)
-```
-
-What the bot, a mob or a player is doing.
-
-### Wait for a sign
-
-```sk
-wait until nearest player is sneaking for up to 1 minute
-say "Got it"
-```
-
-### Keep up
-
-```sk
-if nearest player is sprinting:
-	follow nearest player for 20 seconds
-```
-
 ## Is sleeping
 
 Type: Condition
@@ -7200,29 +8447,22 @@ if nearest player is asleep:
 	print "Sssh"
 ```
 
-## Is sitting, riding or saddled
+## Is sitting or saddled
 
 Type: Condition
 Since: 0.2.0
 
 ```pattern
-%entity% is [not] (sitting|riding|saddled)
+%entity% is [not] (sitting|saddled)
 ```
 
-If a tamed mob sits, if someone rides something, or if a horse has a saddle.
+If a tamed mob sits, or if a horse has a saddle.
 
 ### A dog
 
 ```sk
 if nearest wolf is sitting:
 	use nearest wolf
-```
-
-### The bot
-
-```sk
-if bot is riding:
-	dismount
 ```
 
 ### Ready to go
@@ -7336,23 +8576,22 @@ if bot's held item is edible:
 	use held item
 ```
 
-## Is open or turned on
+## Is turned on
 
 Type: Condition
 Since: 0.2.0
 
 ```pattern
-%block% is [not] (open|closed)
 %block% is [not] turned (on|off)
 ```
 
-If a door, trapdoor, gate or barrel is open, or if a lever, button or lamp is on.
+If a lever, button or lamp is on.
 
-### A door
+### A lever
 
 ```sk
-if nearest oak door is open:
-	print "Someone left the door open"
+if nearest lever is turned off:
+	turn on nearest lever
 ```
 
 ### A lamp

@@ -8,10 +8,9 @@ use azalea::{
         ActiveEffects, Attributes, FluidOnEyes, Physics, Pose,
         inventory::Inventory,
         metadata::{
-            AbstractAgeableBaby, AbstractEntityShiftKeyDown, AirSupply, BoggedSheared,
-            CurrentlyGlowing, CustomName, FallFlying, InSittingPose, Invisible, IsPowered, OnFire,
-            Owneruuid, PiglinBaby, PlayerAbsorption, SheepSheared, SleepingPos, Sprinting,
-            Swimming, Tame, Tamed, ZoglinBaby, ZombieBaby,
+            AbstractAgeableBaby, AirSupply, BoggedSheared, CurrentlyGlowing, CustomName,
+            InSittingPose, Invisible, IsPowered, Owneruuid, PiglinBaby, PlayerAbsorption,
+            SheepSheared, SleepingPos, Tame, Tamed, ZoglinBaby, ZombieBaby,
         },
         mining::get_mine_progress,
     },
@@ -39,8 +38,9 @@ use super::{
     super::{
         act_ast::{ActEvent, ActProp, Gear, Spot, State},
         groups,
-        interp::{ActBody, Chosen, Deed, Happening},
+        interp::{ActBody, Chosen, Deed, Happening, MoveBody},
         item::{Stack, bonus},
+        move_ast::Key,
         watch::block_values,
     },
     *,
@@ -259,24 +259,43 @@ impl Drop for Using<'_> {
     }
 }
 
-/// Stands up again at the latest when the script ends.
-struct Sneaking<'a>(&'a Client);
+/// Stands up again at the latest when the script ends, unless it sneaked before.
+struct Sneaking<'a>(&'a Client, bool);
 
 impl<'a> Sneaking<'a> {
     async fn start(client: &'a Client) -> Self {
+        let before = client.crouching();
         client.set_crouching(true);
         sleep(TICK * 2).await;
-        Self(client)
+        Self(client, before)
     }
 }
 
 impl Drop for Sneaking<'_> {
     fn drop(&mut self) {
-        self.0.set_crouching(false);
+        self.0.set_crouching(self.1);
+    }
+}
+
+/// Sneaks again afterwards if the script had it sneak.
+pub(super) struct Standing<'a>(&'a BotBody);
+
+impl Drop for Standing<'_> {
+    fn drop(&mut self) {
+        self.0.sneak_again();
     }
 }
 
 impl BotBody {
+    /// Blocks don't open for someone who sneaks with something in hand.
+    pub(super) async fn stand(&self) -> Standing<'_> {
+        if self.client().crouching() {
+            self.client().set_crouching(false);
+            sleep(TICK * 2).await;
+        }
+        Standing(self)
+    }
+
     /// The server doesn't send the bot what it breaks and places itself.
     pub(super) fn broke(&self, pos: BlockPos, kind: BlockKind) {
         let (about, mut values) = block_values(pos, kind);
@@ -313,18 +332,6 @@ impl BotBody {
 
     fn id_of(&self, who: Option<i32>) -> Option<i32> {
         who.or_else(|| self.client().minecraft_id().ok().map(|id| id.0))
-    }
-
-    /// Waits until something is so, but not longer than `limit`.
-    async fn until(&self, limit: Duration, so: impl Fn() -> bool) -> bool {
-        let deadline = Instant::now() + limit;
-        while !so() {
-            if Instant::now() > deadline {
-                return false;
-            }
-            sleep(TICK).await;
-        }
-        true
     }
 
     /// Why the game refused, in its own words if it gave any.
@@ -645,6 +652,7 @@ impl BotBody {
             return Err("iron doors only open with redstone".into());
         }
         self.face_block(pos).await?;
+        let _standing = self.stand().await;
         let since = std::time::Instant::now();
         self.client().block_interact(pos);
         if self.until(TICK * 12, || read() != Some(before)).await {
@@ -755,8 +763,24 @@ impl BotBody {
                 .first()
                 .ok_or("there is no bed nearby")?,
         };
-        let pos = block(bed);
+        let foot = block(bed);
+        let state = self.state(foot);
+        let way = property(state, "facing")
+            .filter(|_| property(state, "part").as_deref() == Some("foot"));
+        let pos = match way.as_deref() {
+            Some(way) => match way {
+                "north" => foot.north(1),
+                "south" => foot.south(1),
+                "east" => foot.east(1),
+                _ => foot.west(1),
+            },
+            _ => foot,
+        };
+        // The game wants the bot within three blocks of the pillow.
+        self.walk(RadiusGoal::new(pos.center(), 2.0), false, WALK_LIMIT)
+            .await;
         self.face_block(pos).await?;
+        let _standing = self.stand().await;
         let since = std::time::Instant::now();
         self.client().block_interact(pos);
         if self
@@ -769,8 +793,12 @@ impl BotBody {
         }
     }
 
+    fn vehicle_of(&self, id: i32) -> Option<i32> {
+        self.session.surroundings.lock().vehicle_of(id)
+    }
+
     fn riding(&self) -> Option<i32> {
-        self.session.watch.vehicle(self.id_of(None)?)
+        self.vehicle_of(self.id_of(None)?)
     }
 
     async fn ride(&self, target: &Entity) -> Did {
@@ -781,6 +809,8 @@ impl BotBody {
             self.dismount().await?;
         }
         self.come_close(target).await?;
+        // Sneaking is how to get off.
+        self.hold_key(Key::Sneak, false);
         self.empty_hand();
         sleep(TICK * 2).await;
         // The game doesn't let anyone back on for three seconds.
@@ -797,21 +827,6 @@ impl BotBody {
             self.come_close(target).await?;
         }
         Err(format!("the bot can't ride this {}", say(&target.kind)))
-    }
-
-    async fn dismount(&self) -> Did {
-        if self.riding().is_none() {
-            return Err("the bot isn't riding anything".into());
-        }
-        let _sneaking = Sneaking::start(self.client()).await;
-        if self
-            .until(Duration::from_secs(2), || self.riding().is_none())
-            .await
-        {
-            Ok(())
-        } else {
-            Err("the bot couldn't get off".into())
-        }
     }
 
     async fn tame(&self, item: Option<&Chosen>, target: &Entity) -> Did {
@@ -1013,6 +1028,7 @@ impl BotBody {
         let table = if table.is_some() || needs_table {
             let pos = self.machine(table, &["crafting_table"])?;
             self.face_block(pos).await?;
+            let _standing = self.stand().await;
             Some(
                 self.client()
                     .open_crafting_table_at(pos)
@@ -1103,6 +1119,7 @@ impl BotBody {
         let pos = self.machine(at, &kinds)?;
         self.close().await;
         self.face_block(pos).await?;
+        let _standing = self.stand().await;
         let screen = self
             .client()
             .open_container_at(pos)
@@ -1203,6 +1220,7 @@ impl BotBody {
         let pos = self.machine(at, &["anvil", "chipped_anvil", "damaged_anvil"])?;
         self.close().await;
         self.face_block(pos).await?;
+        let _standing = self.stand().await;
         let screen = self
             .client()
             .open_container_at(pos)
@@ -1307,7 +1325,6 @@ impl ActBody for BotBody {
             Deed::UseItem { item, target } => self.use_item(item.as_ref(), &target).await,
             Deed::Tame { item, target } => self.tame(item.as_ref(), &target).await,
             Deed::Ride(target) => self.ride(&target).await,
-            Deed::Dismount => self.dismount().await,
             Deed::LeftClick(pos) => self.left_click(pos).await,
             Deed::Sleep(bed) => self.sleep_in(bed).await,
             Deed::WakeUp => {
@@ -1476,20 +1493,10 @@ impl ActBody for BotBody {
                     !baby && self.part::<Health>(who).is_some()
                 }
             }
-            State::OnFire => self.part::<OnFire>(who).is_some_and(|f| f.0),
             State::Tamed => {
                 self.part::<Tame>(who).is_some_and(|t| t.0)
                     || self.part::<Tamed>(who).is_some_and(|t| t.0)
             }
-            State::Sneaking => {
-                self.part::<AbstractEntityShiftKeyDown>(who)
-                    .is_some_and(|s| s.0)
-                    || pose(Pose::Crouching)
-                    || (who.is_none() && self.client().crouching())
-            }
-            State::Sprinting => self.part::<Sprinting>(who).is_some_and(|s| s.0),
-            State::Swimming => self.part::<Swimming>(who).is_some_and(|s| s.0),
-            State::Gliding => self.part::<FallFlying>(who).is_some_and(|s| s.0),
             State::Sleeping => {
                 self.part::<SleepingPos>(who).is_some_and(|s| s.0.is_some()) || pose(Pose::Sleeping)
             }
@@ -1502,9 +1509,6 @@ impl ActBody for BotBody {
             }
             State::Charged => self.part::<IsPowered>(who).is_some_and(|s| s.0),
             State::Saddled => self.worn(who, Gear::Saddle).is_some(),
-            State::Riding => self
-                .id_of(who)
-                .is_some_and(|id| self.session.watch.vehicle(id).is_some()),
             _ => false,
         }
     }
@@ -1517,7 +1521,6 @@ impl ActBody for BotBody {
                 let ripe = ripe_age(&short(&BlockKind::from(block).to_string()))?;
                 Some(property(block, "age")? == ripe)
             }
-            State::Open => is_open(block),
             State::Powered => is("powered").or_else(|| is("lit")),
             _ => None,
         }
@@ -1573,12 +1576,13 @@ impl ActBody for BotBody {
         let Some(id) = self.id_of(who) else {
             return Value::None;
         };
-        let watch = &self.session.watch;
         match prop {
-            ActProp::Vehicle => watch.vehicle(id).map_or(Value::None, one),
+            ActProp::Vehicle => self.vehicle_of(id).map_or(Value::None, one),
             ActProp::Passengers => Value::List(
-                watch
-                    .passengers(id)
+                self.session
+                    .surroundings
+                    .lock()
+                    .riders_of(id)
                     .into_iter()
                     .map(one)
                     .filter(Value::is_set)
@@ -1637,7 +1641,8 @@ impl ActBody for BotBody {
     }
 
     fn time_of_day(&self) -> Option<u32> {
-        self.session.watch.time_of_day()
+        let ticks = self.session.surroundings.lock().time()?;
+        Some((ticks % 24_000) as u32)
     }
 }
 

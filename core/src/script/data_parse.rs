@@ -1512,7 +1512,7 @@ impl Scope {
 
     pub(super) fn is_function(&self, name: &str) -> bool {
         self.functions.contains_key(name)
-            || ["location", "place", "player"].contains(&name)
+            || ["location", "place", "vector", "player"].contains(&name)
             || built_in(name).is_some()
     }
 
@@ -1535,7 +1535,7 @@ impl Scope {
         let (least, most) = match own {
             Some(takes) => (takes.least, takes.most),
             None => match name {
-                "location" | "place" => (3, 3),
+                "location" | "place" | "vector" => (3, 3),
                 "player" => (1, 1),
                 _ => built_in(name).ok_or(format!("there is no function called {name}"))?,
             },
@@ -1556,7 +1556,7 @@ impl Scope {
             return Ok(Expr::Call(name.to_owned(), args));
         }
         Ok(match name {
-            "location" | "place" => {
+            "location" | "place" | "vector" => {
                 let axes = <[Expr; 3]>::try_from(args).expect("counted above");
                 Expr::Place(Box::new(axes))
             }

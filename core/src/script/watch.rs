@@ -17,13 +17,13 @@ use azalea::{
     codec::Codec,
     entity::{ActiveEffects, EntityDataValue, inventory::Inventory},
     protocol::{
-        packets::game::{ClientboundGamePacket, c_boss_event::Operation, c_game_event::EventType},
+        packets::game::{ClientboundGamePacket, c_boss_event::Operation},
         simdnbt::owned::NbtCompound,
     },
     registry::{
         Holder, Registry,
         builtin::{BlockEntityKind, BlockKind, EntityKind, MobEffect},
-        data::{DamageKind, WorldClock},
+        data::DamageKind,
         item::{ItemStack, components::EquipmentSlot},
     },
 };
@@ -37,7 +37,7 @@ use super::{
     value::{Entity, Value},
     world,
 };
-use crate::bot::short;
+use crate::{bot::short, surroundings::Surroundings};
 
 /// The most things of one kind to remember. Servers with more than this in
 /// view are rare, and only the rest is forgotten.
@@ -46,7 +46,6 @@ const REMEMBER: usize = 4096;
 const PER_TICK: usize = 64;
 /// How near a block has to be for a change to it to count.
 const NEAR: f64 = 16.0;
-const TICKS_PER_DAY: u64 = 24000;
 
 /// What scripts can ask about the world around the bot.
 #[derive(Default)]
@@ -61,9 +60,7 @@ pub struct Watch {
 #[derive(Default)]
 struct Seen {
     equipment: HashMap<i32, HashMap<u8, ItemStack>>,
-    passengers: HashMap<i32, Vec<i32>>,
     signs: HashMap<BlockPos, Vec<String>>,
-    clock: Option<(f64, f64, Instant)>,
     attacker: Option<Entity>,
     cause: Option<String>,
     /// The last text above the hotbar, where the game says why something fails.
@@ -98,24 +95,6 @@ impl Watch {
         Stack::read(seen.equipment.get(&id)?.get(&(slot as u8))?, None)
     }
 
-    pub fn passengers(&self, id: i32) -> Vec<i32> {
-        self.seen
-            .lock()
-            .passengers
-            .get(&id)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    pub fn vehicle(&self, id: i32) -> Option<i32> {
-        self.seen
-            .lock()
-            .passengers
-            .iter()
-            .find(|(_, riders)| riders.contains(&id))
-            .map(|(vehicle, _)| *vehicle)
-    }
-
     pub fn sign(&self, pos: BlockPos) -> Option<Vec<String>> {
         self.seen.lock().signs.get(&pos).cloned()
     }
@@ -126,13 +105,6 @@ impl Watch {
 
     pub fn damage_cause(&self) -> Option<String> {
         self.seen.lock().cause.clone()
-    }
-
-    /// In ticks since 6:00. The server only says now and then.
-    pub fn time_of_day(&self) -> Option<u32> {
-        let (ticks, rate, at) = self.seen.lock().clock?;
-        let now = ticks + at.elapsed().as_secs_f64() * 20.0 * rate;
-        Some((now as u64 % TICKS_PER_DAY) as u32)
     }
 
     /// Why the game refused something, if it said so since then.
@@ -174,14 +146,18 @@ pub struct Watcher {
     placed: HashMap<BlockPos, Instant>,
     chests: HashMap<BlockPos, bool>,
     last_chest: Option<(BlockPos, bool, Instant)>,
-    raining: bool,
-    thunder: bool,
+    surroundings: Arc<Mutex<Surroundings>>,
+    weather: &'static str,
     respawned: Option<(ActEvent, Instant)>,
     sent: usize,
 }
 
 impl Watcher {
-    pub fn new(watch: Arc<Watch>, events: broadcast::Sender<GameEvent>) -> Self {
+    pub fn new(
+        watch: Arc<Watch>,
+        events: broadcast::Sender<GameEvent>,
+        surroundings: Arc<Mutex<Surroundings>>,
+    ) -> Self {
         Self {
             watch,
             events,
@@ -192,8 +168,8 @@ impl Watcher {
             placed: HashMap::new(),
             chests: HashMap::new(),
             last_chest: None,
-            raining: false,
-            thunder: false,
+            surroundings,
+            weather: "clear",
             respawned: None,
             sent: 0,
         }
@@ -258,6 +234,19 @@ impl Watcher {
 
     pub fn packet(&mut self, client: &Client, packet: &ClientboundGamePacket) {
         use ClientboundGamePacket as P;
+        let rides = matches!(packet, P::SetPassengers(_) | P::RemoveEntities(_));
+        let rode = rides.then(|| self.vehicle(client)).flatten();
+        self.surroundings.lock().hear(packet);
+        if rides {
+            let now = self.vehicle(client);
+            if now != rode {
+                for (event, id) in [(ActEvent::Dismount, rode), (ActEvent::Mount, now)] {
+                    if let Some(id) = id.filter(|_| self.wants(event)) {
+                        self.send_entity(event, world::find(client, id));
+                    }
+                }
+            }
+        }
         match packet {
             P::SetEquipment(p) => {
                 let mut seen = self.watch.seen.lock();
@@ -268,41 +257,10 @@ impl Watcher {
                     }
                 }
             }
-            P::SetPassengers(p) => {
-                let me = my_id(client);
-                let riders: Vec<i32> = p.passengers.iter().map(|id| id.0).collect();
-                let rides = me.is_some_and(|me| riders.contains(&me));
-                let rode = me.and_then(|me| self.watch.vehicle(me)) == Some(p.vehicle.0);
-                {
-                    let mut seen = self.watch.seen.lock();
-                    if riders.is_empty() {
-                        seen.passengers.remove(&p.vehicle.0);
-                    } else {
-                        remember(&mut seen.passengers, p.vehicle.0, riders);
-                    }
-                }
-                if rides != rode {
-                    let event = if rides {
-                        ActEvent::Mount
-                    } else {
-                        ActEvent::Dismount
-                    };
-                    if self.wants(event) {
-                        self.send_entity(event, world::find(client, p.vehicle.0));
-                    }
-                }
-            }
             P::RemoveEntities(p) => {
-                let me = my_id(client);
                 for id in &p.entity_ids {
-                    let ridden =
-                        me.is_some() && me.and_then(|me| self.watch.vehicle(me)) == Some(id.0);
-                    if ridden && self.wants(ActEvent::Dismount) {
-                        self.send_entity(ActEvent::Dismount, world::find(client, id.0));
-                    }
                     let mut seen = self.watch.seen.lock();
                     seen.equipment.remove(&id.0);
-                    seen.passengers.remove(&id.0);
                     self.items.remove(&id.0);
                 }
             }
@@ -435,19 +393,6 @@ impl Watcher {
                 }
             }
             P::OpenScreen(p) => self.before.title = p.title.to_string(),
-            P::GameEvent(p) => match p.event {
-                EventType::StartRaining => self.weather(true, self.thunder),
-                EventType::StopRaining => self.weather(false, false),
-                EventType::ThunderLevelChange => self.weather(self.raining, p.param > 0.9),
-                _ => {}
-            },
-            P::SetTime(p) => {
-                if let Some(clock) = p.clock_updates.get(&WorldClock::Overworld) {
-                    let ticks = clock.total_ticks as f64 + f64::from(clock.partial_tick);
-                    self.watch.seen.lock().clock =
-                        Some((ticks, f64::from(clock.rate), Instant::now()));
-                }
-            }
             P::Explode(p) => {
                 self.send(
                     ActEvent::Explosion,
@@ -487,7 +432,6 @@ impl Watcher {
                 self.chests.clear();
                 let mut seen = self.watch.seen.lock();
                 seen.equipment.clear();
-                seen.passengers.clear();
                 seen.signs.clear();
             }
             P::LevelChunkWithLight(p) => {
@@ -608,15 +552,24 @@ impl Watcher {
         }
     }
 
-    fn weather(&mut self, raining: bool, thunder: bool) {
-        let name = |raining, thunder| match (raining, thunder) {
-            (true, true) => "thunder",
-            (true, false) => "rain",
-            _ => "clear",
+    fn vehicle(&self, client: &Client) -> Option<i32> {
+        self.surroundings.lock().vehicle_of(my_id(client)?)
+    }
+
+    fn weather(&mut self) {
+        // After a change of world the server first has to say what it is.
+        if self.respawned.is_some() {
+            return;
+        }
+        let now = {
+            let around = self.surroundings.lock();
+            match (around.raining(), around.thundering()) {
+                (_, true) => "thunder",
+                (true, false) => "rain",
+                _ => "clear",
+            }
         };
-        let before = name(self.raining, self.thunder);
-        (self.raining, self.thunder) = (raining, thunder);
-        let now = name(raining, thunder);
+        let before = std::mem::replace(&mut self.weather, now);
         if now != before {
             let values = vec![("weather", Value::Text(now.to_owned()))];
             // When only the thunder ends, the rain doesn't start.
@@ -640,6 +593,7 @@ impl Watcher {
             self.respawned = None;
             self.send(event, None, vec![]);
         }
+        self.weather();
         if self.watch.wanted.load(Ordering::Relaxed) == 0 {
             // So that the next script doesn't hear of old changes.
             let title = std::mem::take(&mut self.before.title);

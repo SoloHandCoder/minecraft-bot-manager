@@ -4,9 +4,9 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|at|every|function|command|trigger|usage|aliases|variables|return|options|if|then|else|otherwise|do while|while|for each|loop|times|exit|continue|stop|wait|until|where|input|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|replace|sort|from)\b/i;
+  /^(?:on|at|every|function|command|trigger|usage|aliases|variables|return|options|if|then|else|otherwise|do while|while|for each|loop|times|exit|continue|stop|wait|until|where|input|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|replace|sort|from|above|below|behind|between|within)\b/i;
 const ACTIONS =
-  /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell|place|fill|plant|harvest|sleep|wake|wear|equip|unequip|select|swap|move|toggle|activate|deactivate|turn|switch|press|push|pull|ring|craft|smelt|cook|rename|feed|breed|shear|milk|tame|ride|mount|dismount|kill|shoot|block with|left[- ]click|punch)\b/i;
+  /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell|place|fill|plant|harvest|sleep|wake|wear|equip|unequip|select|swap|move|toggle|activate|deactivate|turn|switch|press|push|pull|ring|craft|smelt|cook|rename|feed|breed|shear|milk|tame|ride|mount|dismount|kill|shoot|block with|left[- ]click|punch|sneak|sprint|run|start|face|swim up|flee|stay|patrol|circle)\b/i;
 
 const skript = StreamLanguage.define({
   token(stream) {
@@ -139,10 +139,30 @@ const LINES: [string, string][] = [
   ["milk nearest cow", "Fill a bucket"],
   ["tame nearest wolf", "Make it yours"],
   ["ride nearest horse", "Get on"],
-  ["dismount", "Get off"],
   ["kill nearest zombie", "Fight until it is dead"],
   ["shoot nearest skeleton", "Use a bow"],
   ["block with shield for 2 seconds", "Hold up a shield"],
+  ["walk forward 5 blocks", "Go straight on"],
+  ["walk north 10 blocks", "Go in a direction"],
+  ["start going to 100, 64, 200", "Walk while the script carries on"],
+  ["wait until bot stops moving", "Until a walk has ended"],
+  ["go to x 100 and z 200", "At any height"],
+  ["move away from nearest creeper", "Run away"],
+  ["stay within 5 blocks of nearest player", "Go back when too far away"],
+  ["patrol between {a} and {b}", "Go from place to place"],
+  ["circle around nearest player", "Walk in circles"],
+  ["start sneaking", "Hold the sneak key"],
+  ["stop sneaking", "Let it go"],
+  ["start sprinting", "Run when walking forward"],
+  ["jump 3 times", "Again and again"],
+  ["swim up", "Get to the surface"],
+  ["look north", "Look in a direction"],
+  ["turn right", "Look the other way"],
+  ["dismount", "Get off what it rides"],
+  ["loop all blocks within {corner1} and {corner2}:", "Every block in a box"],
+  ["if it is night:", "Time or weather"],
+  ["if bot can see nearest monster:", "Nothing in between"],
+  ["if bot can reach nearest chest:", "There is a way to walk there"],
   ["command /name <text>:", "When a player writes !name"],
   ["variables:", "What variables are until they are set"],
   ["if any:", "When one of the lines below is true"],
@@ -203,6 +223,23 @@ const VALUES: [string, string][] = [
   ["event-entity", "The mob or player of the event"],
   ["event-location", "Where it happened"],
   ["attacker", "Who hurt the bot, inside on damage"],
+  ["block in front of bot", "What is ahead"],
+  ["2 blocks above ", "A place next to another"],
+  ["target block", "The block the bot looks at"],
+  ["target entity", "The mob or player it looks at"],
+  ["bot's yaw", "0 is south, 180 north"],
+  ["bot's pitch", "-90 is up, 90 down"],
+  ["bot's biome", "Such as plains"],
+  ["bot's ping", "In milliseconds"],
+  ["bot's vehicle", "What it rides"],
+  ["light level of bot", "0 to 15"],
+  ["direction to ", "Such as north-east"],
+  ["highest block at ", "The top of the world there"],
+  ["online players", "Everyone on the server"],
+  ["time in world", "Such as 18:30"],
+  ["weather", "clear, rain or thunder"],
+  ["is fully grown", "For crops"],
+  ["is on the ground", "Not jumping or falling"],
   ["arg-1", "The first argument, inside a command"],
   ["argument 1 of ", "A word of a text"],
   ["words of ", "A text split at spaces"],

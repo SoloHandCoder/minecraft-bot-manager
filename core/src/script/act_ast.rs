@@ -129,7 +129,6 @@ pub enum ActEffect {
     },
     Sleep(Option<Expr>),
     WakeUp,
-    Dismount,
     /// Opens, closes or toggles doors, levers and the like.
     Switch {
         target: Expr,
@@ -269,14 +268,9 @@ pub enum ActCond {
 pub enum State {
     Baby,
     Adult,
-    OnFire,
     Tamed,
     Hostile,
     Player,
-    Sneaking,
-    Sprinting,
-    Swimming,
-    Gliding,
     Sleeping,
     Sitting,
     Invisible,
@@ -284,10 +278,8 @@ pub enum State {
     Sheared,
     Charged,
     Saddled,
-    Riding,
     Damaged,
     Edible,
     Ripe,
-    Open,
     Powered,
 }

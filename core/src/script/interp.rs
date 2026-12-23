@@ -27,6 +27,10 @@ use super::{
 #[path = "act_run.rs"]
 mod act_run;
 pub use act_run::{ActBody, Chosen, Deed, Happening};
+#[path = "move_run.rs"]
+mod move_run;
+
+pub use move_run::*;
 #[path = "data_run.rs"]
 mod data_run;
 
@@ -64,7 +68,7 @@ pub struct Walk {
 
 /// What a script can do with a bot.
 #[allow(async_fn_in_trait)] // Scripts run on one thread, so `Send` isn't needed.
-pub trait Body: ActBody {
+pub trait Body: ActBody + MoveBody {
     fn log(&self, text: String);
     /// The next thing that happens, or `None` once the bot has left.
     async fn next_event(&self) -> Option<GameEvent>;
@@ -189,6 +193,7 @@ struct Run<'p, B> {
     steps: Cell<u32>,
     /// The last failure written to the log, to not repeat it in a loop.
     logged: RefCell<(usize, String)>,
+    moves: Moves,
 }
 
 /// Runs a script to its end. One that reacts to events ends only when a line
@@ -201,6 +206,7 @@ pub async fn run<B: Body>(program: &Program, body: &B, variables: &Arc<Variables
         defaults: Default::default(),
         steps: Cell::new(0),
         logged: Default::default(),
+        moves: Default::default(),
     };
     run.set_defaults().await;
     let mut running: FuturesUnordered<Later<bool>> = FuturesUnordered::new();
@@ -227,7 +233,11 @@ pub async fn run<B: Body>(program: &Program, body: &B, variables: &Arc<Variables
         }
     }
     loop {
+        for walk in run.moves.waiting() {
+            running.push(Box::pin(run.walk_there(walk)));
+        }
         tokio::select! {
+            () = run.moves.added(), if !running.is_empty() => {}
             Some(stop_script) = running.next() => {
                 if stop_script {
                     return;
@@ -542,7 +552,7 @@ impl<'p, B: Body> Run<'p, B> {
                 body.follow(&target, distance.max(1.0), time).await
             }
             S::StopMoving => {
-                body.stop_moving().await;
+                self.halt().await;
                 Ok(())
             }
             S::Jump => {
@@ -637,6 +647,7 @@ impl<'p, B: Body> Run<'p, B> {
             }
             S::Sell { what, to } => self.trade(what, to, false, None, frame).await,
             S::Act(effect) => self.act_ours(effect, frame).await,
+            S::Move(action) => self.movement(action, frame).await,
             _ => unreachable!("handled by `line`"),
         }
     }
@@ -1037,6 +1048,7 @@ impl<'p, B: Body> Run<'p, B> {
                 self.call_function(function, args, frame).await?
             }
             Expr::Act(ours) => self.act_value(ours, frame).await?,
+            Expr::World(expr) => self.world_value(expr, frame).await?,
             Expr::Data(data) => self.data_expr(data, frame).await?,
             Expr::Near(near) => self.near(near, frame).await?,
         })
@@ -1243,6 +1255,7 @@ impl<'p, B: Body> Run<'p, B> {
                     false
                 }
                 Cond::Act(ours) => self.act_cond(ours, frame).await?,
+                Cond::World(cond) => self.world_cond(cond, frame).await?,
                 Cond::Data(condition) => self.data_cond(condition, frame).await?,
                 Cond::Near(near) => self.near_cond(near, frame).await?,
             })
@@ -1286,6 +1299,9 @@ fn math(a: &Value, op: char, b: &Value) -> Did<Value> {
             return Err(TEXT_TOO_LONG.into());
         }
         return Ok(Value::Text(text));
+    }
+    if let Some(result) = place_math(a, op, b) {
+        return result;
     }
     if let Some(result) = data_run::date_math(a, op, b) {
         return Ok(result);
