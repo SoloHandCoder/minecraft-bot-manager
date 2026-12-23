@@ -1,4 +1,7 @@
-use super::value::Value;
+use super::{
+    near::{NearCond, NearExpr},
+    value::Value,
+};
 
 #[derive(Debug, Default)]
 pub struct Program {
@@ -156,6 +159,7 @@ pub enum Expr {
     FailureReason,
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
+    Near(Box<NearExpr>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,4 +233,5 @@ pub enum Cond {
     Not(Box<Cond>),
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
+    Near(Box<NearCond>),
 }

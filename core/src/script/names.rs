@@ -42,6 +42,11 @@ const MONSTERS: &[&str] = &[
     "zoglin",
     "zombie",
     "zombie_villager",
+    "camel_husk",
+    "frostbite",
+    "giant",
+    "illusioner",
+    "parched",
 ];
 
 pub fn is_monster(kind: &str) -> bool {

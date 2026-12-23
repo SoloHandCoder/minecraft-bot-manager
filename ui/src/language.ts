@@ -4,7 +4,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
+  /^(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|where|input|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
 const ACTIONS =
   /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell)\b/i;
 
@@ -93,6 +93,13 @@ const LINES: [string, string][] = [
   ["if it failed:", "When the last action didn't work"],
   ["exit loop", "Leave a loop early"],
   ["stop script", "End the whole script"],
+  ["loop players in radius 10 of bot:", "Once for each player around"],
+  ["loop blocks in radius 5 of bot where [block input is not air]:", "Once for each block around"],
+  ["if any player is in radius 10 of bot:", "Only when somebody is close"],
+  ["if there are at least 3 monsters in radius 10 of bot:", "Only when there are that many"],
+  ["mine vein of nearest coal ore", "Break ore that belongs together"],
+  ["mine whole tree at nearest log", "Break all logs of a tree"],
+  ["go to nearest free spot to nearest chest", "Walk to where the bot fits"],
 ];
 
 const VALUES: [string, string][] = [
@@ -116,6 +123,20 @@ const VALUES: [string, string][] = [
   ["event-world", "The world the bot is in"],
   ["loop-value", "The current thing in a loop"],
   ["trades of nearest villager", "What a villager offers"],
+  ["players in radius 10 of bot", "Everyone around a place"],
+  ["entities in radius 10 of bot", "Mobs and players around a place"],
+  ["blocks in radius 5 of bot", "Blocks around a place, air too"],
+  ["exposed ores in radius 20 of bot", "Ore that touches air"],
+  ["visible players", "Players the bot has a clear view of"],
+  ["2nd nearest ", "The one after the nearest"],
+  ["furthest ", "The one furthest away"],
+  ["weakest monster in radius 10 of bot", "The one with the least health"],
+  ["ripe crops in radius 10 of bot", "Crops that are fully grown"],
+  ["vein of nearest ", "Ore that belongs together"],
+  ["nearest free spot", "The nearest place the bot fits"],
+  ["locations of all players in radius 50 of bot", "Where each of them is"],
+  ["where [input is ", "Keep only some of a list"],
+  ["sorted by distance", "Or by health, name, height or amount"],
 ];
 
 export function complete(context: CompletionContext): CompletionResult | null {
