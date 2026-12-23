@@ -3,6 +3,7 @@
 
 pub mod auth;
 mod bot;
+mod console;
 mod manager;
 mod script;
 mod store;
@@ -13,3 +14,6 @@ pub use manager::{Manager, QuickAction};
 pub use script::check_syntax;
 pub use store::Store;
 pub use types::*;
+
+/// The version Azalea speaks.
+pub const MINECRAFT_VERSION: &str = "26.4.1";

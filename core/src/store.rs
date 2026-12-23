@@ -8,7 +8,9 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::types::{BotConfig, Error, Result};
+use std::collections::BTreeMap;
+
+use crate::types::{BotConfig, Error, Result, ScriptSettings, Settings};
 
 const STARTER_SCRIPTS: &[(&str, &str)] = &[
     (
@@ -63,6 +65,30 @@ impl Store {
 
     pub fn save_bots(&self, bots: &[BotConfig]) -> Result<()> {
         self.save("bots.json", bots, false)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn settings(&self) -> Result<Settings> {
+        self.load("settings.json")
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        self.save("settings.json", settings, false)
+    }
+
+    /// Only holds scripts whose settings were changed.
+    pub fn script_settings(&self) -> Result<BTreeMap<String, ScriptSettings>> {
+        self.load("scripts.json")
+    }
+
+    pub fn save_script_settings(&self, name: &str, settings: ScriptSettings) -> Result<()> {
+        check_script_name(name)?;
+        let mut all = self.script_settings()?;
+        all.insert(name.to_owned(), settings);
+        self.save("scripts.json", &all, false)
     }
 
     pub(crate) fn load<T: DeserializeOwned + Default>(&self, file: &str) -> Result<T> {
@@ -123,7 +149,12 @@ impl Store {
 
     pub fn delete_script(&self, name: &str) -> Result<()> {
         let path = self.script_path(name)?;
-        fs::remove_file(&path).map_err(|e| io(&path, e))
+        fs::remove_file(&path).map_err(|e| io(&path, e))?;
+        let mut settings = self.script_settings()?;
+        if settings.remove(name).is_some() {
+            self.save("scripts.json", &settings, false)?;
+        }
+        Ok(())
     }
 
     fn script_path(&self, name: &str) -> Result<PathBuf> {
@@ -233,6 +264,7 @@ mod tests {
                 username: "Miner".into(),
             },
             auto_reconnect: true,
+            minecraft_version: None,
         }];
         store.save_bots(&bots).unwrap();
         assert_eq!(store.load_bots().unwrap(), bots);

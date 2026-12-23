@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use interp::GameEvent;
 
-use crate::bot::Session;
+use crate::{bot::Session, types::LogKind};
 
 /// Functions that call each other go deep into the stack.
 const STACK: usize = 64 * 1024 * 1024;
@@ -34,6 +34,16 @@ pub enum Outcome {
     Finished,
     Stopped,
     Failed(String),
+}
+
+impl Outcome {
+    pub fn describe(&self, name: &str) -> (LogKind, String) {
+        match self {
+            Self::Finished => (LogKind::Info, format!("Finished \"{name}\"")),
+            Self::Stopped => (LogKind::Info, format!("Stopped \"{name}\"")),
+            Self::Failed(e) => (LogKind::Error, format!("\"{name}\" failed: {e}")),
+        }
+    }
 }
 
 /// Reports the first mistake, with its line number.
