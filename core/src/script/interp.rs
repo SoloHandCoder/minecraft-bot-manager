@@ -18,6 +18,11 @@ use super::{
     value::{Entity, Trade, Value},
 };
 
+#[path = "move_run.rs"]
+mod move_run;
+
+pub use move_run::*;
+
 /// Why something in the game couldn't be done, in words for the script writer.
 pub type Did<T = ()> = Result<T, String>;
 
@@ -47,7 +52,7 @@ pub struct Walk {
 
 /// What a script can do with a bot.
 #[allow(async_fn_in_trait)] // Scripts run on one thread, so `Send` isn't needed.
-pub trait Body {
+pub trait Body: MoveBody {
     fn log(&self, text: String);
     /// The next thing that happens, or `None` once the bot has left.
     async fn next_event(&self) -> Option<GameEvent>;
@@ -160,6 +165,7 @@ struct Run<'p, B> {
     steps: Cell<u32>,
     /// The last failure written to the log, to not repeat it in a loop.
     logged: RefCell<(usize, String)>,
+    moves: Moves,
 }
 
 /// Runs a script to its end. One that reacts to events ends only when a line
@@ -171,6 +177,7 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
         globals: Default::default(),
         steps: Cell::new(0),
         logged: Default::default(),
+        moves: Default::default(),
     };
     let mut running: FuturesUnordered<Later<bool>> = FuturesUnordered::new();
     let mut waits_for_events = false;
@@ -189,7 +196,11 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
         }
     }
     loop {
+        for walk in run.moves.waiting() {
+            running.push(Box::pin(run.walk_there(walk)));
+        }
         tokio::select! {
+            () = run.moves.added(), if !running.is_empty() => {}
             Some(stop_script) = running.next() => {
                 if stop_script {
                     return;
@@ -495,7 +506,7 @@ impl<'p, B: Body> Run<'p, B> {
                 body.follow(&target, distance.max(1.0), time).await
             }
             S::StopMoving => {
-                body.stop_moving().await;
+                self.halt().await;
                 Ok(())
             }
             S::Jump => {
@@ -570,6 +581,7 @@ impl<'p, B: Body> Run<'p, B> {
                 self.trade(what, from, true, max_price, frame).await
             }
             S::Sell { what, to } => self.trade(what, to, false, None, frame).await,
+            S::Move(action) => self.movement(action, frame).await,
             _ => unreachable!("handled by `line`"),
         }
     }
@@ -965,6 +977,7 @@ impl<'p, B: Body> Run<'p, B> {
                 }
                 self.call(name, values, frame).await?
             }
+            Expr::World(expr) => self.world_value(expr, frame).await?,
         })
     }
 
@@ -1201,6 +1214,7 @@ impl<'p, B: Body> Run<'p, B> {
                     }
                     false
                 }
+                Cond::World(cond) => self.world_cond(cond, frame).await?,
             })
         })
     }
@@ -1235,6 +1249,9 @@ fn math(a: &Value, op: char, b: &Value) -> Did<Value> {
             return Err("this text has become too long".into());
         }
         return Ok(Value::Text(text));
+    }
+    if let Some(result) = place_math(a, op, b) {
+        return result;
     }
     let x = a.number().ok_or_else(|| missing(a, "a number"))?;
     let y = b.number().ok_or_else(|| missing(b, "a number"))?;

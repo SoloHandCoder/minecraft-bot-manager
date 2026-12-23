@@ -33,6 +33,7 @@ use crate::{
     auth,
     script::{self, GameEvent, RunningScript},
     store::Store,
+    surroundings::Surroundings,
     types::*,
 };
 
@@ -49,6 +50,9 @@ pub struct Session {
     pub client: Client,
     pub offers: watch::Receiver<Option<Arc<ClientboundMerchantOffers>>>,
     pub events: broadcast::Sender<GameEvent>,
+    pub surroundings: Arc<Mutex<Surroundings>>,
+    /// The address the user typed.
+    pub server: String,
 }
 
 struct Connection {
@@ -313,12 +317,15 @@ impl Bot {
         let client = Client::start_client(opts).await;
         let (offers_tx, offers) = watch::channel(None);
         let (game, _) = broadcast::channel(256);
+        let surroundings = Arc::new(Mutex::new(Surroundings::default()));
         // Set before the bot is in the world so that every way out of this
         // function closes the connection.
         *self.session.lock() = Some(Session {
             client: client.clone(),
             offers,
             events: game.clone(),
+            surroundings: surroundings.clone(),
+            server: config.server.clone(),
         });
 
         let me = client.username();
@@ -393,6 +400,7 @@ impl Bot {
                     let _ = game.send(GameEvent::Death);
                 }
                 Some(Event::Packet(packet)) => {
+                    surroundings.lock().hear(&packet);
                     if let ClientboundGamePacket::MerchantOffers(p) = &*packet {
                         let _ = offers_tx.send(Some(Arc::new(p.clone())));
                     }

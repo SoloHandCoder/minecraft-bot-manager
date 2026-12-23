@@ -600,3 +600,6 @@ fn runaway_text_and_lists_are_refused() {
     let log = play("set {x} to \"aaaaaaaaaa\"\nloop 40 times:\n\tset {x} to \"%{x}%%{x}%\"");
     assert_eq!(log, ["Line 3: this text has become too long"]);
 }
+
+#[path = "move_tests.rs"]
+mod move_tests;

@@ -8,7 +8,7 @@ use std::{
 };
 
 use azalea::{
-    BlockPos, Client, Vec3,
+    BlockPos, Client, Vec3, WalkDirection,
     block::BlockStates,
     container::handle::ContainerHandle,
     core::entity_id::MinecraftEntityId,
@@ -41,6 +41,9 @@ use crate::{
     trade::{self, Trading},
 };
 
+#[path = "world_move.rs"]
+mod world_move;
+
 const TICK: Duration = Duration::from_millis(50);
 /// How close to get to a block to use it. The game allows 4.5, but from there a
 /// look at something small, like a lever, can end inside its block without
@@ -59,6 +62,7 @@ pub struct BotBody {
     /// How often the script said to stop moving. A walk that sees this change
     /// ends, since Azalea may never report that it has.
     stops: Cell<u32>,
+    legs: world_move::Legs,
 }
 
 /// Stops walking and digging. Azalea acts on this in its next update, and a
@@ -66,11 +70,14 @@ pub struct BotBody {
 fn let_go(session: &Session) {
     session.client.force_stop_pathfinding();
     session.client.left_click_mine(false);
+    session.client.walk(WalkDirection::None);
+    session.client.set_jumping(false);
 }
 
 /// Lets go and waits until that has happened, for when a script ends.
 pub fn let_go_and_wait(session: &Session) {
     let_go(session);
+    session.client.set_crouching(false);
     std::thread::sleep(TICK * 3);
 }
 
@@ -98,6 +105,7 @@ impl BotBody {
             print,
             chest: RefCell::new(None),
             stops: Cell::new(0),
+            legs: Default::default(),
         }
     }
 
@@ -161,6 +169,7 @@ impl BotBody {
                 .position()
                 .is_ok_and(|p| goal.success(BlockPos::from(p)))
         };
+        let walk = self.legs.start();
         if arrived() {
             return true;
         }
@@ -175,7 +184,7 @@ impl BotBody {
         sleep(TICK * 2).await;
         let deadline = Instant::now() + limit;
         while !client.is_goto_target_reached() {
-            if self.stops.get() != stops {
+            if self.stops.get() != stops || self.legs.is_replaced(walk) {
                 return false;
             }
             if Instant::now() > deadline {
@@ -210,7 +219,10 @@ impl BotBody {
             let goal = RadiusGoal::new(pos, range.max(0.5) as f32);
             let arrived = self.walk(goal, walk.dig, step).await;
             let now = client.position().map_err(text)?;
-            if self.stops.get() != stops || (!arrived && now.distance_to(here) < 0.5) {
+            if self.stops.get() != stops
+                || self.legs.were_replaced()
+                || (!arrived && now.distance_to(here) < 0.5)
+            {
                 return Ok(false);
             }
         }
@@ -227,7 +239,7 @@ impl BotBody {
         if self.walk(goal, dig, limit).await {
             Ok(())
         } else {
-            Err("couldn't find a way there".into())
+            Err(self.legs.why())
         }
     }
 
@@ -416,7 +428,7 @@ impl Body for BotBody {
         if arrived {
             Ok(())
         } else {
-            Err("couldn't find a way there".into())
+            Err(self.legs.why())
         }
     }
 

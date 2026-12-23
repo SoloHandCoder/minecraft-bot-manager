@@ -1,4 +1,7 @@
-use super::value::Value;
+use super::{
+    move_ast::{Move, WorldCond, WorldExpr},
+    value::Value,
+};
 
 #[derive(Debug, Default)]
 pub struct Program {
@@ -99,6 +102,7 @@ pub enum Statement {
         what: Amount,
         to: Expr,
     },
+    Move(Box<Move>),
 }
 
 #[derive(Debug)]
@@ -156,6 +160,7 @@ pub enum Expr {
     FailureReason,
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
+    World(Box<WorldExpr>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,4 +234,5 @@ pub enum Cond {
     Not(Box<Cond>),
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
+    World(Box<WorldCond>),
 }

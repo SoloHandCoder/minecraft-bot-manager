@@ -4,9 +4,9 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
+  /^(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from|above|below|behind|between|within|at)\b/i;
 const ACTIONS =
-  /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell)\b/i;
+  /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell|sneak|sprint|run|start|turn|face|swim up|flee|stay|patrol|circle|dismount)\b/i;
 
 const skript = StreamLanguage.define({
   token(stream) {
@@ -93,6 +93,27 @@ const LINES: [string, string][] = [
   ["if it failed:", "When the last action didn't work"],
   ["exit loop", "Leave a loop early"],
   ["stop script", "End the whole script"],
+  ["walk forward 5 blocks", "Go straight on"],
+  ["walk north 10 blocks", "Go in a direction"],
+  ["start going to 100, 64, 200", "Walk while the script carries on"],
+  ["wait until bot stops moving", "Until a walk has ended"],
+  ["go to x 100 and z 200", "At any height"],
+  ["move away from nearest creeper", "Run away"],
+  ["stay within 5 blocks of nearest player", "Go back when too far away"],
+  ["patrol between {a} and {b}", "Go from place to place"],
+  ["circle around nearest player", "Walk in circles"],
+  ["start sneaking", "Hold the sneak key"],
+  ["stop sneaking", "Let it go"],
+  ["start sprinting", "Run when walking forward"],
+  ["jump 3 times", "Again and again"],
+  ["swim up", "Get to the surface"],
+  ["look north", "Look in a direction"],
+  ["turn right", "Look the other way"],
+  ["dismount", "Get off what it rides"],
+  ["loop all blocks within {corner1} and {corner2}:", "Every block in a box"],
+  ["if it is night:", "Time or weather"],
+  ["if bot can see nearest monster:", "Nothing in between"],
+  ["if bot can reach nearest chest:", "There is a way to walk there"],
 ];
 
 const VALUES: [string, string][] = [
@@ -116,6 +137,23 @@ const VALUES: [string, string][] = [
   ["event-world", "The world the bot is in"],
   ["loop-value", "The current thing in a loop"],
   ["trades of nearest villager", "What a villager offers"],
+  ["block in front of bot", "What is ahead"],
+  ["2 blocks above ", "A place next to another"],
+  ["target block", "The block the bot looks at"],
+  ["target entity", "The mob or player it looks at"],
+  ["bot's yaw", "0 is south, 180 north"],
+  ["bot's pitch", "-90 is up, 90 down"],
+  ["bot's biome", "Such as plains"],
+  ["bot's ping", "In milliseconds"],
+  ["bot's vehicle", "What it rides"],
+  ["light level of bot", "0 to 15"],
+  ["direction to ", "Such as north-east"],
+  ["highest block at ", "The top of the world there"],
+  ["online players", "Everyone on the server"],
+  ["time in world", "Such as 18:30"],
+  ["weather", "clear, rain or thunder"],
+  ["is fully grown", "For crops"],
+  ["is on the ground", "Not jumping or falling"],
 ];
 
 export function complete(context: CompletionContext): CompletionResult | null {

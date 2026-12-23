@@ -6,6 +6,8 @@
 mod ast;
 mod interp;
 mod lexer;
+mod light;
+mod move_ast;
 mod names;
 mod parser;
 mod value;
