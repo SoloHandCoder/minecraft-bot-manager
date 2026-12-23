@@ -15,6 +15,7 @@ use tokio::time::{sleep, timeout};
 use super::{
     ast::*,
     names,
+    near::{BlockSearch, FoundBlock},
     value::{Entity, Trade, Value},
 };
 
@@ -22,6 +23,8 @@ use super::{
 mod move_run;
 
 pub use move_run::*;
+#[path = "near_run.rs"]
+mod near_run;
 
 /// Why something in the game couldn't be done, in words for the script writer.
 pub type Did<T = ()> = Result<T, String>;
@@ -106,6 +109,13 @@ pub trait Body: MoveBody {
         count: i32,
         max_price: Option<i32>,
     ) -> Did<i32>;
+
+    /// Nearest first.
+    fn search_blocks(&self, search: &BlockSearch) -> Did<Vec<FoundBlock>>;
+    /// Whether nothing blocks the bot's view of it.
+    fn sees(&self, target: &Value) -> bool;
+    /// Whether an entity looks at something, or at the bot.
+    fn looks_at(&self, id: i32, target: Option<&Value>) -> bool;
 }
 
 const DEFAULT_RANGE: f64 = 64.0;
@@ -143,6 +153,8 @@ struct Frame {
     failure: RefCell<Option<String>>,
     line: Cell<usize>,
     depth: usize,
+    /// What each `where [...]` we are inside is looking at.
+    inputs: RefCell<Vec<(String, Value)>>,
 }
 
 impl Frame {
@@ -154,6 +166,7 @@ impl Frame {
             failure: Default::default(),
             line: Cell::new(0),
             depth,
+            inputs: Default::default(),
         }
     }
 }
@@ -831,6 +844,9 @@ impl<'p, B: Body> Run<'p, B> {
             let vars = self.vars(var, frame).borrow();
             return Ok(vars.lists.get(&name).cloned().unwrap_or_default());
         }
+        if let Expr::Near(near) = expr {
+            return self.near_entries(near, frame).await;
+        }
         let values = self.eval(expr, frame).await?.into_list();
         Ok(values
             .into_iter()
@@ -903,7 +919,9 @@ impl<'p, B: Body> Run<'p, B> {
                 let found = self.find(what, range, 1, frame).await?;
                 maybe(found.into_iter().next())
             }
-            Expr::All(what, range) => Value::List(self.find(what, range, 1024, frame).await?),
+            Expr::All(what, range) => {
+                Value::List(self.find(what, range, near_run::LIMIT, frame).await?)
+            }
             Expr::Player(name) => {
                 let name = self.eval(name, frame).await?.to_string();
                 maybe(body.find_player(&name).map(|e| Value::Entity(Box::new(e))))
@@ -978,6 +996,7 @@ impl<'p, B: Body> Run<'p, B> {
                 self.call(name, values, frame).await?
             }
             Expr::World(expr) => self.world_value(expr, frame).await?,
+            Expr::Near(near) => self.near(near, frame).await?,
         })
     }
 
@@ -1124,6 +1143,11 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     fn prop(&self, prop: Prop, of: Value) -> Value {
+        if prop != Prop::Amount
+            && let Value::List(list) = of
+        {
+            return Value::List(list.into_iter().map(|v| self.prop(prop, v)).collect());
+        }
         let axis = |i: usize| self.place_now(&of).map(|p| Value::Number(p[i].floor()));
         let item = |(name, n): &(String, i32)| Value::Item(name.clone(), *n);
         let found = match (prop, &of) {
@@ -1215,6 +1239,7 @@ impl<'p, B: Body> Run<'p, B> {
                     false
                 }
                 Cond::World(cond) => self.world_cond(cond, frame).await?,
+                Cond::Near(near) => self.near_cond(near, frame).await?,
             })
         })
     }

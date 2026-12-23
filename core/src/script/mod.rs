@@ -9,6 +9,7 @@ mod lexer;
 mod light;
 mod move_ast;
 mod names;
+mod near;
 mod parser;
 mod value;
 mod world;
@@ -19,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use interp::GameEvent;
 
-use crate::bot::Session;
+use crate::{bot::Session, types::LogKind};
 
 /// Functions that call each other go deep into the stack.
 const STACK: usize = 64 * 1024 * 1024;
@@ -36,6 +37,16 @@ pub enum Outcome {
     Finished,
     Stopped,
     Failed(String),
+}
+
+impl Outcome {
+    pub fn describe(&self, name: &str) -> (LogKind, String) {
+        match self {
+            Self::Finished => (LogKind::Info, format!("Finished \"{name}\"")),
+            Self::Stopped => (LogKind::Info, format!("Stopped \"{name}\"")),
+            Self::Failed(e) => (LogKind::Error, format!("\"{name}\" failed: {e}")),
+        }
+    }
 }
 
 /// Reports the first mistake, with its line number.
@@ -61,10 +72,10 @@ pub fn start(
         .stack_size(STACK)
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let body = world::BotBody::new(session.clone(), print);
+                let body = world::BotBody::new(session, print);
                 let outcome = run(&source, &stop, &body);
                 // Don't leave the bot walking or digging.
-                world::let_go_and_wait(&session);
+                body.finish();
                 outcome
             }))
             .unwrap_or_else(|_| Outcome::Failed("the bot lost its connection".into()));

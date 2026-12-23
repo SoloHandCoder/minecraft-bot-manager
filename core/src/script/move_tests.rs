@@ -37,9 +37,6 @@ impl MoveBody for Fake {
     async fn can_reach(&self, target: &Value) -> Did<bool> {
         Ok(target.kind() != Some("cow"))
     }
-    fn can_see(&self, target: &Value) -> bool {
-        target.kind() != Some("cow")
-    }
     /// The bot looks west, everyone else north.
     fn facing(&self, id: Option<i32>) -> Option<[f64; 2]> {
         Some(if id.is_none() {

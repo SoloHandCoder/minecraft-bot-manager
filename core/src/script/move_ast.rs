@@ -208,7 +208,6 @@ pub enum Sky {
 #[derive(Debug)]
 pub enum WorldCond {
     Is(Expr, Quality),
-    CanSee(Expr),
     CanReach(Expr),
     Sky(Sky),
 }

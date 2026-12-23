@@ -3,7 +3,7 @@
 use azalea::registry::data::Biome;
 
 use super::*;
-use crate::script::move_ast::*;
+use crate::script::{move_ast::*, near::NearCond};
 
 const UNITS: &[&str] = &["blocks", "block", "meters", "meter", "metres", "metre"];
 const UP_TO: &[&str] = &["for up to", "for at most"];
@@ -1050,8 +1050,12 @@ impl Scope {
         ] {
             if line.one_of(words) {
                 needs_bot(&left, "see")?;
-                let what = WorldCond::CanSee(self.place(line)?);
-                return Ok(Ok(negated(negate, what)));
+                let what = Cond::Near(Box::new(NearCond::Sees(self.place(line)?)));
+                return Ok(Ok(if negate {
+                    Cond::Not(Box::new(what))
+                } else {
+                    what
+                }));
             }
         }
         for (words, negate) in [

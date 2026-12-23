@@ -4,7 +4,13 @@ use parking_lot::RwLock;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{auth, bot::Bot, store::Store, types::*};
+use crate::{
+    auth,
+    bot::Bot,
+    console::{Console, HELP, Input},
+    store::Store,
+    types::*,
+};
 
 /// Buttons in the window that are really one-line scripts, so that they show
 /// up as running and can be stopped like any other.
@@ -33,21 +39,49 @@ impl QuickAction {
 pub struct Manager {
     store: Store,
     sink: EventSink,
+    console: Arc<Console>,
     bots: RwLock<Vec<Arc<Bot>>>,
+}
+
+/// Runs the scripts that start by themselves on a bot that has just joined.
+fn start_scripts(store: &Store, bot: &Arc<Bot>) {
+    let start = || -> Result<()> {
+        for (name, settings) in store.script_settings()? {
+            if settings.auto_start && settings.mode == ScriptMode::Each {
+                let started = store
+                    .read_script(&name)
+                    .and_then(|source| bot.run_script(&name, &source));
+                if let Err(e) = started {
+                    bot.log(LogKind::Error, format!("Couldn't start \"{name}\": {e}"));
+                }
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = start() {
+        bot.log(LogKind::Error, e.to_string());
+    }
 }
 
 impl Manager {
     pub fn new(store: Store, sink: EventSink) -> Result<Self> {
         auth::install_tls();
-        let bots = store
-            .load_bots()?
-            .into_iter()
-            .map(|config| Bot::new(config, store.clone(), sink.clone()))
-            .collect();
-        Ok(Self {
+        let console = Console::new(sink);
+        let manager = Self {
+            sink: console.listen(),
+            console,
+            bots: Default::default(),
             store,
-            sink,
-            bots: RwLock::new(bots),
+        };
+        let bots = manager.store.load_bots()?;
+        *manager.bots.write() = bots.into_iter().map(|c| manager.new_bot(c)).collect();
+        Ok(manager)
+    }
+
+    fn new_bot(&self, config: BotConfig) -> Arc<Bot> {
+        let store = self.store.clone();
+        Bot::new(config, self.store.clone(), self.sink.clone(), move |bot| {
+            start_scripts(&store, bot)
         })
     }
 
@@ -72,11 +106,7 @@ impl Manager {
             config.id = Uuid::new_v4().to_string();
             configs.push(config.clone());
             self.store.save_bots(&configs)?;
-            bots.push(Bot::new(
-                config.clone(),
-                self.store.clone(),
-                self.sink.clone(),
-            ));
+            bots.push(self.new_bot(config.clone()));
         } else {
             let index = bots
                 .iter()
@@ -145,9 +175,185 @@ impl Manager {
         self.bot(id)?.run_script(&name, &source)
     }
 
-    pub fn stop_script(&self, id: &str) -> Result<()> {
-        self.bot(id)?.stop_script();
+    /// Stops one script on a bot, or all of them.
+    pub fn stop_script(&self, id: &str, name: Option<&str>) -> Result<()> {
+        let bot = self.bot(id)?;
+        match name {
+            Some(name) => {
+                bot.stop_script(name);
+            }
+            None => bot.stop_scripts(),
+        }
         Ok(())
+    }
+
+    fn online(&self) -> Vec<Arc<Bot>> {
+        let bots = self.bots.read();
+        let online = |b: &&Arc<Bot>| b.snapshot().status == Status::Online;
+        bots.iter().filter(online).cloned().collect()
+    }
+
+    /// Runs a script the way its settings say.
+    pub fn start_script(&self, name: &str) -> Result<()> {
+        let settings = self.store.script_settings()?;
+        let mode = settings.get(name).copied().unwrap_or_default().mode;
+        if mode == ScriptMode::Global {
+            return self.start_global(name);
+        }
+        let source = self.store.read_script(name)?;
+        crate::check_syntax(&source).map_err(Error::Invalid)?;
+        let bots = self.online();
+        if bots.is_empty() {
+            return Err(Error::invalid("Connect a bot first."));
+        }
+        let results: Vec<_> = bots.iter().map(|b| b.run_script(name, &source)).collect();
+        // Only a problem if it started nowhere, so that it can be started on
+        // the bots that joined later.
+        if results.iter().any(|r| r.is_ok()) {
+            return Ok(());
+        }
+        results.into_iter().next().unwrap_or(Ok(()))
+    }
+
+    /// Stops a script everywhere, and says whether it was running.
+    pub fn halt_script(&self, name: &str) -> bool {
+        let bots = self.bots.read();
+        let stopped = bots.iter().filter(|b| b.stop_script(name)).count();
+        self.stop_global(Some(name)) || stopped > 0
+    }
+
+    fn start_global(&self, name: &str) -> Result<()> {
+        Err(Error::invalid(format!(
+            "\"{name}\" can't run for all bots yet."
+        )))
+    }
+
+    fn stop_global(&self, _name: Option<&str>) -> bool {
+        false
+    }
+
+    pub fn global_scripts(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Whether any script was listening.
+    fn tell_scripts(&self, _bots: &[Arc<Bot>], _all: bool, _text: &str) -> bool {
+        false
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        self.store.save_settings(settings)
+    }
+
+    pub fn console_log(&self) -> Vec<ConsoleLine> {
+        self.console.lines()
+    }
+
+    /// Does what was typed in the console, for one bot or for all.
+    pub fn console_input(&self, bot: Option<&str>, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let bots = match bot {
+            Some(id) => vec![self.bot(id)?],
+            None => self.bots.read().clone(),
+        };
+        self.console.input(bot, text);
+        let info = |text: String| self.console.log(LogKind::Info, text, None);
+        let online = || -> Result<Vec<Arc<Bot>>> {
+            let online: Vec<_> = bots
+                .iter()
+                .filter(|b| b.snapshot().status == Status::Online)
+                .cloned()
+                .collect();
+            if online.is_empty() {
+                return Err(Error::invalid("No bot is connected."));
+            }
+            Ok(online)
+        };
+        let run = || -> Result<()> {
+            match Input::read(text) {
+                Input::Help => HELP.iter().for_each(|line| info(line.to_string())),
+                Input::Say(text) => {
+                    for bot in online()? {
+                        bot.chat(text)?;
+                    }
+                }
+                Input::Connect if bots.is_empty() => {
+                    return Err(Error::invalid("Add a bot first."));
+                }
+                Input::Connect => bots.iter().for_each(|b| b.connect()),
+                Input::Disconnect => bots.iter().for_each(|b| b.disconnect()),
+                Input::Run(name) => {
+                    let name = self.find_script(name)?;
+                    if bot.is_none() {
+                        return self.start_script(&name);
+                    }
+                    let source = self.store.read_script(&name)?;
+                    for bot in online()? {
+                        bot.run_script(&name, &source)?;
+                    }
+                }
+                Input::Stop("") => {
+                    bots.iter().for_each(|b| b.stop_scripts());
+                    if bot.is_none() {
+                        self.stop_global(None);
+                    }
+                }
+                Input::Stop(name) => {
+                    let stopped = match bot {
+                        None => self.halt_script(name),
+                        Some(_) => bots.iter().any(|b| b.stop_script(name)),
+                    };
+                    if !stopped {
+                        return Err(Error::invalid(format!("\"{name}\" isn't running.")));
+                    }
+                }
+                Input::Bots => {
+                    for bot in &bots {
+                        let (config, now) = (bot.config(), bot.snapshot());
+                        let status = format!("{:?}", now.status).to_lowercase();
+                        let scripts = now.scripts.join(", ");
+                        let running = if scripts.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", running {scripts}")
+                        };
+                        info(format!(
+                            "{}: {status} on {}{running}",
+                            config.name, config.server
+                        ));
+                    }
+                }
+                Input::Scripts => {
+                    for name in self.store.list_scripts()? {
+                        info(name);
+                    }
+                }
+                Input::Message(text) => {
+                    if !self.tell_scripts(&bots, bot.is_none(), text) {
+                        return Err(Error::invalid(
+                            "No running script listens to the console. \
+                             Write say before it to chat, or help to see the commands.",
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = run() {
+            self.console.log(LogKind::Error, e.to_string(), None);
+        }
+        Ok(())
+    }
+
+    fn find_script(&self, name: &str) -> Result<String> {
+        let scripts = self.store.list_scripts()?;
+        scripts
+            .into_iter()
+            .find(|s| s.eq_ignore_ascii_case(name))
+            .ok_or_else(|| Error::invalid(format!("There is no script called \"{name}\".")))
     }
 
     /// Leaves every server, waiting so that none sees a dropped connection.
@@ -224,6 +430,7 @@ mod tests {
                 username: username.into(),
             },
             auto_reconnect: false,
+            minecraft_version: None,
         }
     }
 
@@ -306,6 +513,6 @@ mod tests {
             }
             thread::sleep(std::time::Duration::from_millis(50));
         }
-        panic!("still connecting after 10 seconds");
+        panic!("still connecting after 10 seconds: {:?}", m.log(&bot.id));
     }
 }

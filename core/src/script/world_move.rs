@@ -1,6 +1,9 @@
 //! Moving a real bot and looking at the world around it.
 
-use std::sync::{Arc, atomic::AtomicUsize};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, AtomicUsize, Ordering},
+};
 
 use azalea::{
     SprintDirection, WalkDirection,
@@ -22,7 +25,7 @@ use azalea::{
         mining::MiningCache,
         player_pos_to_block_pos,
     },
-    physics::{clip::traverse_blocks, collision::BlockWithShape},
+    physics::collision::BlockWithShape,
 };
 use tokio::sync::oneshot;
 
@@ -38,27 +41,46 @@ use super::{
 /// How far a script can see. Further away nothing is loaded anyway.
 const SIGHT: f64 = 128.0;
 
-/// What a bot is doing with its legs.
-#[derive(Default)]
+/// How a script makes the bot walk. Other scripts may do so too.
 pub struct Legs {
-    /// How many walks there were. A walk that sees a newer one ends.
-    walks: Cell<u32>,
+    walks: Arc<AtomicU32>,
+    /// The last walk of this script.
+    own: Cell<Option<u32>>,
     replaced: Cell<bool>,
     sprinting: Cell<bool>,
+    sneaking: Cell<bool>,
+    jumping: Cell<bool>,
 }
 
 impl Legs {
+    pub fn new(walks: Arc<AtomicU32>) -> Self {
+        Self {
+            walks,
+            own: Cell::new(None),
+            replaced: Cell::new(false),
+            sprinting: Cell::new(false),
+            sneaking: Cell::new(false),
+            jumping: Cell::new(false),
+        }
+    }
+
     pub fn start(&self) -> u32 {
-        self.walks.set(self.walks.get().wrapping_add(1));
+        let walk = self.walks.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         self.replaced.set(false);
-        self.walks.get()
+        self.own.set(Some(walk));
+        walk
     }
 
     /// Whether another walk has begun since this one.
     pub fn is_replaced(&self, walk: u32) -> bool {
-        let replaced = self.walks.get() != walk;
+        let replaced = self.walks.load(Ordering::Relaxed) != walk;
         self.replaced.set(replaced);
         replaced
+    }
+
+    /// Whether no other script has walked since this one did.
+    fn is_last(&self) -> bool {
+        self.own.get() == Some(self.walks.load(Ordering::Relaxed))
     }
 
     pub fn were_replaced(&self) -> bool {
@@ -104,10 +126,37 @@ fn is_liquid(state: BlockState, kind: FluidKind) -> bool {
 }
 
 impl BotBody {
+    /// Leaves the bot as this script found it, for when it ends. What other
+    /// scripts are doing goes on.
+    pub fn finish(&self) {
+        let client = self.client();
+        if self.legs.is_last() {
+            let_go(&self.session);
+        } else {
+            client.left_click_mine(false);
+        }
+        if self.legs.jumping.get() {
+            client.set_jumping(false);
+        }
+        if self.legs.sneaking.get() {
+            client.set_crouching(false);
+        }
+        std::thread::sleep(TICK * 3);
+    }
+
+    /// Azalea lets go of the sneak key when it follows a path.
+    pub(super) fn sneak_again(&self) {
+        if self.legs.sneaking.get() {
+            self.client().set_crouching(true);
+        }
+    }
+
     fn state_at(&self, pos: [i32; 3]) -> Option<BlockState> {
-        let world = self.client().world().ok()?;
-        let state = world.read().get_block_state(block(pos));
-        state
+        self.client()
+            .world()
+            .ok()?
+            .read()
+            .get_block_state(block(pos))
     }
 
     async fn walk_to_goal<G: Goal + Clone>(&self, goal: G, dig: bool, limit: Duration) -> Did {
@@ -121,35 +170,6 @@ impl BotBody {
     fn eyes(&self) -> Option<(Vec3, LookDirection)> {
         let client = self.client();
         Some((client.eye_position().ok()?, client.direction().ok()?))
-    }
-
-    /// Whether nothing solid is between two points. The block that is looked
-    /// at doesn't count.
-    fn is_clear(&self, from: Vec3, to: Vec3, target: Option<BlockPos>) -> bool {
-        if from.distance_to(to) > SIGHT {
-            return false;
-        }
-        let Ok(world) = self.client().world() else {
-            return false;
-        };
-        let world = world.read();
-        traverse_blocks(
-            from,
-            to,
-            (),
-            |(), pos| {
-                if Some(pos) == target {
-                    return Some(true);
-                }
-                let state = world.get_block_state(pos).unwrap_or_default();
-                if state.is_collision_shape_full() && light::is_see_through(state) {
-                    return None;
-                }
-                let hit = state.collision_shape(pos).clip(from, to, pos);
-                hit.is_some().then_some(false)
-            },
-            |()| true,
-        )
     }
 
     fn own_id(&self) -> Option<i32> {
@@ -186,19 +206,26 @@ impl BotBody {
 impl MoveBody for BotBody {
     fn hold_key(&self, key: Key, down: bool) {
         match key {
-            Key::Sneak => self.client().set_crouching(down),
-            Key::Jump => self.client().set_jumping(down),
+            Key::Sneak => {
+                self.legs.sneaking.set(down);
+                self.client().set_crouching(down);
+            }
+            Key::Jump => {
+                self.legs.jumping.set(down);
+                self.client().set_jumping(down);
+            }
             Key::Sprint => self.legs.sprinting.set(down),
         }
     }
 
     async fn step(&self, step: Step) -> Did {
         let client = self.client();
+        let walk = self.legs.start();
         // Following a path presses the same keys.
         if client.component::<ExecutingPath>().is_ok() || client.is_calculating_path() {
-            self.stop_moving().await;
+            let_go(&self.session);
+            sleep(TICK * 3).await;
         }
-        let walk = self.legs.start();
         let stops = self.stops.get();
         let mut yaw = f64::from(client.direction().map_err(text)?.y_rot());
         let mut side = step.side;
@@ -312,13 +339,13 @@ impl MoveBody for BotBody {
             })
         };
         let was_jumping = client.jumping();
-        client.set_jumping(true);
+        self.hold_key(Key::Jump, true);
         let up = self
             .until(Duration::from_secs(30), || {
                 !under() || self.stops.get() != stops
             })
             .await;
-        client.set_jumping(was_jumping && self.stops.get() == stops);
+        self.hold_key(Key::Jump, was_jumping && self.stops.get() == stops);
         if up && !under() {
             Ok(())
         } else {
@@ -459,45 +486,6 @@ impl MoveBody for BotBody {
             })
             .map_err(text)?;
         Ok(result.await.unwrap_or(false))
-    }
-
-    fn can_see(&self, target: &Value) -> bool {
-        let Some((eye, _)) = self.eyes() else {
-            return false;
-        };
-        match target {
-            Value::Entity(e) => {
-                let Ok(entity) = self.lookup(e.id) else {
-                    return false;
-                };
-                let entity = self.client().entity_ref_for(entity);
-                let (Ok(feet), Ok(head)) = (entity.position(), entity.eye_position()) else {
-                    return false;
-                };
-                [head, feet.up((head.y - feet.y) / 2.0), feet.up(0.1)]
-                    .into_iter()
-                    .any(|point| self.is_clear(eye, point, None))
-            }
-            Value::Block { pos, .. } => {
-                let pos = block(*pos);
-                let centre = pos.center();
-                // A side can be in view when the middle isn't.
-                [
-                    (0.0, 0.0, 0.0),
-                    (0.49, 0.0, 0.0),
-                    (-0.49, 0.0, 0.0),
-                    (0.0, 0.49, 0.0),
-                    (0.0, -0.49, 0.0),
-                    (0.0, 0.0, 0.49),
-                    (0.0, 0.0, -0.49),
-                ]
-                .into_iter()
-                .any(|(x, y, z)| self.is_clear(eye, centre + Vec3::new(x, y, z), Some(pos)))
-            }
-            other => other
-                .place()
-                .is_some_and(|p| self.is_clear(eye, vec3(p), None)),
-        }
     }
 
     fn facing(&self, id: Option<i32>) -> Option<[f64; 2]> {

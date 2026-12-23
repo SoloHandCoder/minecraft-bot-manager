@@ -64,7 +64,6 @@ pub trait MoveBody {
     async fn flee(&self, from: &Value, distance: f64, limit: Duration) -> Did;
     async fn dismount(&self) -> Did;
     async fn can_reach(&self, target: &Value) -> Did<bool>;
-    fn can_see(&self, target: &Value) -> bool;
 
     /// Yaw and pitch.
     fn facing(&self, id: Option<i32>) -> Option<[f64; 2]>;
@@ -821,16 +820,6 @@ impl<B: Body> Run<'_, B> {
         let body = self.body;
         Ok(match cond {
             WorldCond::Is(of, quality) => self.is(of, *quality, frame).await?,
-            WorldCond::CanSee(target) => {
-                let value = self.eval(target, frame).await?;
-                value.is_set()
-                    && match self.target(target, frame).await {
-                        Ok(target) => body.can_see(&target),
-                        // A player who isn't around.
-                        Err(_) if matches!(value, Value::Text(_)) => false,
-                        Err(e) => return Err(e),
-                    }
-            }
             WorldCond::CanReach(target) => {
                 let value = self.eval(target, frame).await?;
                 value.is_set()

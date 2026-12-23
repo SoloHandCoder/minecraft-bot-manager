@@ -34,6 +34,7 @@ use super::{
     Print,
     interp::{Body, Did, GameEvent, Walk, Wanted},
     names,
+    near::{BlockSearch, FoundBlock},
     value::{Entity, Trade, Value},
 };
 use crate::{
@@ -43,6 +44,8 @@ use crate::{
 
 #[path = "world_move.rs"]
 mod world_move;
+#[path = "world_near.rs"]
+mod world_near;
 
 const TICK: Duration = Duration::from_millis(50);
 /// How close to get to a block to use it. The game allows 4.5, but from there a
@@ -74,13 +77,6 @@ fn let_go(session: &Session) {
     session.client.set_jumping(false);
 }
 
-/// Lets go and waits until that has happened, for when a script ends.
-pub fn let_go_and_wait(session: &Session) {
-    let_go(session);
-    session.client.set_crouching(false);
-    std::thread::sleep(TICK * 3);
-}
-
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -101,11 +97,11 @@ impl BotBody {
     pub fn new(session: Session, print: Print) -> Self {
         Self {
             events: Mutex::new(session.events.subscribe()),
+            legs: world_move::Legs::new(session.walks.clone()),
             session,
             print,
             chest: RefCell::new(None),
             stops: Cell::new(0),
-            legs: Default::default(),
         }
     }
 
@@ -189,10 +185,12 @@ impl BotBody {
             }
             if Instant::now() > deadline {
                 client.stop_pathfinding();
+                self.sneak_again();
                 return false;
             }
             sleep(TICK).await;
         }
+        self.sneak_again();
         // Let it land and settle before measuring.
         sleep(TICK * 2).await;
         arrived()
@@ -435,6 +433,7 @@ impl Body for BotBody {
     async fn follow(&self, target: &Entity, distance: f64, time: Duration) -> Did {
         let client = self.client();
         let started = Instant::now();
+        self.legs.start();
         let stops = self.stops.get();
         let mut missing_since = None;
         while started.elapsed() < time && self.stops.get() == stops {
@@ -466,13 +465,16 @@ impl Body for BotBody {
             sleep(Duration::from_millis(500)).await;
         }
         client.stop_pathfinding();
+        self.sneak_again();
         Ok(())
     }
 
     async fn stop_moving(&self) {
         self.stops.set(self.stops.get().wrapping_add(1));
+        self.legs.start();
         let_go(&self.session);
         sleep(TICK * 3).await;
+        self.sneak_again();
     }
 
     fn jump(&self) {
@@ -743,6 +745,18 @@ impl Body for BotBody {
             return Err("the bot can't pay for it, or has no room".into());
         }
         Ok(done as i32 * each)
+    }
+
+    fn search_blocks(&self, search: &BlockSearch) -> Did<Vec<FoundBlock>> {
+        world_near::search(self.client(), search)
+    }
+
+    fn sees(&self, target: &Value) -> bool {
+        self.sees_now(target).unwrap_or(false)
+    }
+
+    fn looks_at(&self, id: i32, target: Option<&Value>) -> bool {
+        self.looks_at_now(id, target).unwrap_or(false)
     }
 }
 

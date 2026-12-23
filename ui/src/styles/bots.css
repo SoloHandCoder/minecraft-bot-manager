@@ -1,0 +1,36 @@
+.bots { margin-top: 10px !important; }
+.bots .bar { position: sticky; top: -26px; z-index: 2; padding: 10px 0; background: var(--page); }
+.about { min-width: 92px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.bot-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.bot-table th { padding: 8px 12px 8px 0; text-align: left; font-weight: 400; font-size: 13.5px; color: var(--soft); }
+.bot-table :is(th, td) { border-bottom: 1px solid var(--line); }
+.bot-table td { height: 62px; padding: 8px 16px 8px 0; }
+.bot-table .pick { width: 44px; padding: 0; }
+.bot-table th.pick { padding-left: 12px; line-height: 1; }
+.bot-table td.pick label { display: grid; align-items: center; height: 61px; padding-left: 12px; cursor: pointer; }
+.bot-table th:nth-child(3) { width: 25%; }
+.bot-table th:nth-child(4) { width: 184px; }
+.bot-table th:nth-child(5) { width: 19%; }
+.bot-table th:nth-child(6) { width: 118px; }
+.bot-table td.end { padding-right: 0; text-align: right; }
+.bot-table tbody tr { cursor: pointer; transition: background-color 120ms; }
+.bot-table tbody tr:hover { background: #21251f; }
+.bot-table tbody tr.chosen { background: var(--card); }
+.bot-table tbody tr :is(.sub, .scripts-cell) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-table .sub { user-select: none; }
+.bot-table .name { display: block; max-width: 100%; min-height: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; border-radius: 2px; font-weight: 650; font-size: 16px; }
+.bot-table tr:hover .name { text-decoration: underline; text-underline-offset: 3px; }
+.bot-table .end button { width: 108px; padding-inline: 0; }
+
+.accounts { margin-top: 44px !important; }
+.accounts header > div { max-width: 66ch; }
+.accounts header p { margin-top: 4px; }
+.account-list { margin-top: 14px; border-top: 1px solid var(--line); }
+.account-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+
+@media (max-width: 900px) {
+  .bots .bar { top: -20px; }
+  .bot-table th:nth-child(4) { width: 84px; }
+  .bot-table .meter { display: none; }
+}

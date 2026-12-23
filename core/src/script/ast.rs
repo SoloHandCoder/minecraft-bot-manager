@@ -1,5 +1,6 @@
 use super::{
     move_ast::{Move, WorldCond, WorldExpr},
+    near::{NearCond, NearExpr},
     value::Value,
 };
 
@@ -161,6 +162,7 @@ pub enum Expr {
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
     World(Box<WorldExpr>),
+    Near(Box<NearExpr>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -235,4 +237,5 @@ pub enum Cond {
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
     World(Box<WorldCond>),
+    Near(Box<NearCond>),
 }

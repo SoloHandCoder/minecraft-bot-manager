@@ -49,9 +49,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, name: Windows, bundle: nsis, ext: exe }
-          - { os: macos-latest, name: macOS, bundle: dmg, ext: dmg }
-          - { os: ubuntu-24.04, name: Linux, bundle: deb, ext: deb }
+          - { os: windows-latest, name: Windows, bundle: nsis, folder: nsis, ext: exe }
+          - { os: macos-latest, name: macOS, bundle: "app,dmg", folder: dmg, ext: dmg }
+          - { os: ubuntu-24.04, name: Linux, bundle: deb, folder: deb, ext: deb }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -65,10 +65,29 @@ jobs:
       - run: rustup show
       - run: npm ci
       - run: cargo test -p botcore --locked
-      - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
+      # Updates need a signature. Without the key there are only installers.
+      - shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          options=()
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY
+            options=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          npm run tauri build -- --bundles ${{ matrix.bundle }} "${options[@]}"
       # The website links to these names, so they stay the same every version.
       - shell: bash
-        run: mv target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.ext }} "Minecraft-Bot-Manager-${{ matrix.name }}.${{ matrix.ext }}"
+        run: |
+          shopt -s nullglob
+          name="Minecraft-Bot-Manager-${{ matrix.name }}"
+          mv target/release/bundle/${{ matrix.folder }}/*.${{ matrix.ext }} "$name.${{ matrix.ext }}"
+          for file in target/release/bundle/${{ matrix.folder }}/*.${{ matrix.ext }}.sig; do mv "$file" "$name.${{ matrix.ext }}.sig"; done
+          for file in target/release/bundle/macos/*.app.tar.gz; do
+            mv "$file" "$name.app.tar.gz"
+            mv "$file.sig" "$name.app.tar.gz.sig"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }} installer
@@ -85,10 +104,26 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+      # Installed apps read this to find out about a new version.
+      - name: Describe the update
+        run: |
+          if ! ls *.sig > /dev/null 2>&1; then
+            echo "::warning::There is no TAURI_SIGNING_PRIVATE_KEY secret, so installed apps can't update to this version."
+            exit
+          fi
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          jq -n --arg version "${TAG#v}" --arg url "$url/Minecraft-Bot-Manager" \
+            --arg windows "$(cat *-Windows.exe.sig)" --arg macos "$(cat *-macOS.app.tar.gz.sig)" --arg linux "$(cat *-Linux.deb.sig)" \
+            '{version: $version, notes: "", platforms: {
+              "windows-x86_64": {signature: $windows, url: "\($url)-Windows.exe"},
+              "darwin-aarch64": {signature: $macos, url: "\($url)-macOS.app.tar.gz"},
+              "linux-x86_64": {signature: $linux, url: "\($url)-Linux.deb"}}}' > latest.json
+        env:
+          TAG: ${{ needs.version.outputs.release }}
       # The release already exists if the tag was made on GitHub's release page.
       - run: |
           gh release view "$TAG" || gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
-          gh release upload "$TAG" Minecraft-Bot-Manager-* --clobber
+          gh release upload "$TAG" $(ls Minecraft-Bot-Manager-* latest.json 2> /dev/null) --clobber
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

@@ -6,15 +6,17 @@
 use std::{
     collections::VecDeque,
     panic::AssertUnwindSafe,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU32},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use azalea::{
     Client, Event, StartClientOpts,
     auto_reconnect::AutoReconnectDelay,
+    connection::RawConnection,
     entity::inventory::Inventory,
+    join::CreateConnectionTask,
     prelude::Account,
     protocol::{
         address::ResolvableAddr,
@@ -51,9 +53,13 @@ pub struct Session {
     pub offers: watch::Receiver<Option<Arc<ClientboundMerchantOffers>>>,
     pub events: broadcast::Sender<GameEvent>,
     pub surroundings: Arc<Mutex<Surroundings>>,
+    /// How many walks scripts have begun. Only the newest one goes on.
+    pub walks: Arc<AtomicU32>,
     /// The address the user typed.
     pub server: String,
 }
+
+type Joined = Box<dyn Fn(&Arc<Bot>) + Send + Sync>;
 
 struct Connection {
     stop: CancellationToken,
@@ -69,7 +75,9 @@ pub struct Bot {
     log: Mutex<VecDeque<LogLine>>,
     connection: Mutex<Option<Connection>>,
     session: Mutex<Option<Session>>,
-    script: Mutex<Option<RunningScript>>,
+    scripts: Mutex<Vec<RunningScript>>,
+    /// Called each time the bot has joined.
+    joined: Joined,
 }
 
 enum End {
@@ -84,7 +92,12 @@ enum End {
 }
 
 impl Bot {
-    pub fn new(config: BotConfig, store: Store, sink: EventSink) -> Arc<Self> {
+    pub fn new(
+        config: BotConfig,
+        store: Store,
+        sink: EventSink,
+        joined: impl Fn(&Arc<Bot>) + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
             id: config.id.clone(),
             snapshot: Mutex::new(Snapshot {
@@ -97,7 +110,8 @@ impl Bot {
             log: Default::default(),
             connection: Default::default(),
             session: Default::default(),
-            script: Default::default(),
+            scripts: Default::default(),
+            joined: Box::new(joined),
         })
     }
 
@@ -118,13 +132,10 @@ impl Bot {
     }
 
     pub fn log(&self, kind: LogKind, text: impl Into<String>) {
-        let line = LogLine {
-            at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64),
-            kind,
-            text: text.into(),
-        };
+        self.push(LogLine::now(kind, text, None));
+    }
+
+    fn push(&self, line: LogLine) {
         let mut log = self.log.lock();
         if log.len() == LOG_LINES {
             log.pop_front();
@@ -154,7 +165,7 @@ impl Bot {
             // Position, health and so on are stale once the bot isn't online.
             *s = Snapshot {
                 id: s.id.clone(),
-                script: s.script.clone(),
+                scripts: std::mem::take(&mut s.scripts),
                 status,
                 detail,
                 ..Default::default()
@@ -197,7 +208,7 @@ impl Bot {
                     tokio::task::LocalSet::new().block_on(&runtime, bot.clone().run(token));
                 }));
                 if result.is_err() {
-                    bot.stop_script();
+                    bot.stop_scripts();
                     *bot.session.lock() = None;
                     let message = "The bot crashed. Connect it again to carry on.";
                     bot.log(LogKind::Error, message);
@@ -210,7 +221,7 @@ impl Bot {
 
     /// Asks the bot to disconnect; the status changes once it has.
     pub fn disconnect(&self) {
-        self.stop_script();
+        self.stop_scripts();
         if let Some(connection) = &*self.connection.lock() {
             connection.stop.cancel();
         }
@@ -266,10 +277,10 @@ impl Bot {
     }
 
     async fn end_session(&self) {
-        self.stop_script();
-        // The script is using the connection, so let it finish first.
+        self.stop_scripts();
+        // Scripts are using the connection, so let them finish first.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while self.script.lock().is_some() && Instant::now() < deadline {
+        while !self.scripts.lock().is_empty() && Instant::now() < deadline {
             sleep(Duration::from_millis(20)).await;
         }
         let session = self.session.lock().take();
@@ -325,11 +336,13 @@ impl Bot {
             offers,
             events: game.clone(),
             surroundings: surroundings.clone(),
+            walks: Default::default(),
             server: config.server.clone(),
         });
 
         let me = client.username();
         let mut online = false;
+        let mut checks = 0;
         let mut health = 0.0;
         let mut died: Option<Instant> = None;
         let mut deadline = Instant::now() + JOIN_TIMEOUT;
@@ -349,6 +362,12 @@ impl Bot {
                 _ = refresh.tick() => {
                     if online {
                         self.refresh(&client);
+                    } else if has_no_connection(&client) {
+                        checks += 1;
+                        // Azalea's own report can still be on its way.
+                        if checks > 2 {
+                            return lost(format!("Couldn't connect to {}.", config.server));
+                        }
                     }
                     continue;
                 }
@@ -366,6 +385,8 @@ impl Bot {
                         online = true;
                         self.log(LogKind::Info, "Joined the server");
                         self.set_status(Status::Online, None);
+                        self.refresh(&client);
+                        (self.joined)(self);
                     }
                     self.refresh(&client);
                 }
@@ -477,47 +498,41 @@ impl Bot {
     pub fn run_script(self: &Arc<Self>, name: &str, source: &str) -> Result<()> {
         crate::check_syntax(source).map_err(Error::Invalid)?;
         let session = self.live_session()?;
-        let mut running = self.script.lock();
-        if let Some(script) = &*running {
+        let mut running = self.scripts.lock();
+        if running.iter().any(|s| s.name == name) {
             return Err(Error::invalid(format!(
-                "\"{}\" is still running. Stop it first.",
-                script.name
+                "\"{name}\" is already running on {}.",
+                self.config().name
             )));
         }
         self.log(LogKind::Info, format!("Started \"{name}\""));
-        self.update(|s| s.script = Some(name.to_owned()));
-        let bot = self.clone();
-        let done_name = name.to_owned();
-        *running = Some(script::start(
-            session,
-            name,
-            source,
-            {
-                let bot = self.clone();
-                Arc::new(move |text| bot.log(LogKind::Script, text))
-            },
-            move |outcome| {
-                match outcome {
-                    script::Outcome::Finished => {
-                        bot.log(LogKind::Info, format!("Finished \"{done_name}\""));
-                    }
-                    script::Outcome::Stopped => {
-                        bot.log(LogKind::Info, format!("Stopped \"{done_name}\""));
-                    }
-                    script::Outcome::Failed(e) => {
-                        bot.log(LogKind::Error, format!("\"{done_name}\" failed: {e}"));
-                    }
-                }
-                let mut running = bot.script.lock();
-                bot.update(|s| s.script = None);
-                *running = None;
-            },
-        ));
+        self.update(|s| s.scripts.push(name.to_owned()));
+        let (bot, script) = (self.clone(), name.to_owned());
+        let print = move |text| bot.push(LogLine::now(LogKind::Script, text, Some(script.clone())));
+        let (bot, script) = (self.clone(), name.to_owned());
+        let done = move |outcome: script::Outcome| {
+            let (kind, text) = outcome.describe(&script);
+            bot.log(kind, text);
+            let mut running = bot.scripts.lock();
+            bot.update(|s| s.scripts.retain(|s| *s != script));
+            running.retain(|s| s.name != script);
+        };
+        running.push(script::start(session, name, source, Arc::new(print), done));
         Ok(())
     }
 
-    pub fn stop_script(&self) {
-        if let Some(script) = &*self.script.lock() {
+    /// Says whether it was running.
+    pub fn stop_script(&self, name: &str) -> bool {
+        let scripts = self.scripts.lock();
+        let script = scripts.iter().find(|s| s.name.eq_ignore_ascii_case(name));
+        if let Some(script) = script {
+            script.stop.cancel();
+        }
+        script.is_some()
+    }
+
+    pub fn stop_scripts(&self) {
+        for script in &*self.scripts.lock() {
             script.stop.cancel();
         }
     }
@@ -526,6 +541,13 @@ impl Bot {
 /// Removes the `minecraft:` that starts nearly every name in the game.
 pub fn short(name: &str) -> String {
     name.strip_prefix("minecraft:").unwrap_or(name).to_owned()
+}
+
+/// Whether it is neither connected nor trying to. A refusal can come so fast that
+/// Azalea reports it before we listen, and then nothing else would tell us.
+fn has_no_connection(client: &Client) -> bool {
+    client.component::<CreateConnectionTask>().is_err()
+        && client.component::<RawConnection>().is_err()
 }
 
 /// The bot's 36 main slots. Slots 0 to 8 are the hotbar.

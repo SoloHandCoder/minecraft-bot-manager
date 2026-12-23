@@ -1,0 +1,14 @@
+.settings { margin-top: 14px; }
+.page > .banner { max-width: 860px; margin-inline: 0; }
+.page > .settings { max-width: 860px; margin-inline: 0; }
+.settings section { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px 24px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+.settings section:last-child { border: 0; }
+.settings select { width: 220px; }
+.settings .path { font: 400 13px/1.6 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.settings .notes { white-space: pre-line; max-width: 66ch; max-height: 200px; overflow-y: auto; padding-left: 14px; border-left: 2px solid var(--line); }
+.settings .stack > .stack:has(> :not([hidden]) ) { width: 100%; }
+.settings .row:not(:has(> :not([hidden]))) { display: none; }
+progress { appearance: none; width: min(360px, 100%); height: 8px; border: 0; background: var(--raised); border-radius: 4px; overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--raised); }
+progress::-webkit-progress-value { background: #5fc96c; transition: width 150ms; }
+progress:indeterminate { background: var(--raised); }

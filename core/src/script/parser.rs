@@ -12,6 +12,8 @@ use super::{
 
 #[path = "move_syntax.rs"]
 mod move_syntax;
+#[path = "near_syntax.rs"]
+mod near_syntax;
 
 type Parsed<T> = Result<T, String>;
 
@@ -426,6 +428,10 @@ struct Scope {
     loops: Vec<HashSet<String>>,
     /// How many brackets and the like we are inside.
     depth: usize,
+    /// How many `where [...]` we are inside.
+    inputs: usize,
+    /// Whether a `where` here belongs to the search around this value.
+    held: bool,
 }
 
 impl Scope {
@@ -978,7 +984,10 @@ impl Scope {
         let mut value = self.primary(line)?;
         loop {
             value = self.offset_after(value, line)?;
-            if line.sign("'s") {
+            if !self.held && near_syntax::ending_follows(line, 0) && near_syntax::can_filter(&value)
+            {
+                value = self.ending(value, line)?;
+            } else if line.sign("'s") {
                 value = match self.world_owned(value, line) {
                     Ok(found) => {
                         value = found;
@@ -1009,6 +1018,9 @@ impl Scope {
         };
         match token {
             Token::Number(n) => {
+                if let Some(found) = self.near(line)? {
+                    return Ok(found);
+                }
                 line.at += 1;
                 return Ok(Expr::Const(Value::Number(*n)));
             }
@@ -1022,7 +1034,10 @@ impl Scope {
             }
             Token::Sign("(") => {
                 line.at += 1;
-                let value = self.list(line)?;
+                let held = std::mem::take(&mut self.held);
+                let value = self.list(line);
+                self.held = held;
+                let value = value?;
                 if !line.sign(")") {
                     return Err(format!("a ( is missing its ){}", line.before()));
                 }
@@ -1118,6 +1133,9 @@ impl Scope {
         if line.word("bot") {
             return Ok(Expr::Bot);
         }
+        if let Some(found) = self.near(line)? {
+            return Ok(found);
+        }
         if line.one_of(&["nearest", "closest"]) {
             let what = self.find(line)?;
             let range = self.within(line)?;
@@ -1175,6 +1193,7 @@ impl Scope {
             line.word("the");
             if let Some(Token::Var(name)) = line.peek()
                 && name.trim_end().ends_with("::*")
+                && !near_syntax::ending_follows(line, 1)
             {
                 return Ok(Expr::Size(boxed(Expr::Var(self.var(line)?))));
             }
@@ -1182,6 +1201,9 @@ impl Scope {
                 return Ok(Expr::Size(boxed(self.expr(line)?)));
             }
             let item = self.owned(line)?;
+            if near_syntax::is_list(&item) {
+                return Ok(Expr::Size(boxed(item)));
+            }
             if line.one_of(&["in chest", "in the chest"]) {
                 return Ok(Expr::CountInChest(boxed(item)));
             }
@@ -1363,6 +1385,9 @@ impl Scope {
             }
             return Ok(Cond::Chance(chance));
         }
+        if let Some(found) = self.near_cond(line)? {
+            return Ok(found);
+        }
         // A bracket may hold a condition or a value; only trying tells.
         let start = line.at;
         if line.sign("(") {
@@ -1438,6 +1463,10 @@ impl Scope {
         } else {
             return Ok(Cond::Truthy(left));
         };
+        let left = match self.near_comparison(left, line)? {
+            Ok(found) => return Ok(not(negate, found)),
+            Err(left) => left,
+        };
         if line.word("set") {
             return Ok(not(negate, Cond::IsSet(left)));
         }
@@ -1458,7 +1487,7 @@ impl Scope {
         }
         if line.word("within") {
             let range = self.blocks(line)?;
-            let of = if line.one_of(&["of", "from"]) {
+            let of = if line.one_of(&["of", "from", "around"]) {
                 self.place(line)?
             } else {
                 Expr::Bot
@@ -1580,6 +1609,7 @@ fn labels(list: &Expr) -> HashSet<String> {
         },
         Expr::ChestItems | Expr::Prop(Prop::Inventory, _) => vec!["item"],
         Expr::Trades(_) => vec!["trade"],
+        Expr::Near(near) => return near_syntax::labels(near),
         // Could hold anything, so any name will do.
         _ => vec!["anything"],
     };
