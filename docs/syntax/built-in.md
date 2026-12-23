@@ -369,7 +369,7 @@ on chat:
 
 ```sk
 on start:
-	add "Steve" and "Alex" to {friends::*}
+	set {friends::*} to "Steve" and "Alex"
 
 on chat:
 	{friends::*} contains event-player
@@ -500,16 +500,27 @@ Type: Condition
 Since: 0.1.1
 
 ```pattern
-%place% is [not] within %number% [blocks] [of %place%]
+%place% is [not] within %number% [blocks] [(of|from|around) %place%]
+%place% is [not] in [a] [horizontal|cube|cylinder] radius [of] %number% [blocks] [(of|around) %place%]
+%place% is [not] (nearby|near %place%)
 ```
 
-True if something is that close to the bot, or to the place you give.
+True if something is that close to the bot, or to the place you give. Near means within 16 blocks. The shapes are explained at "Shapes and heights".
 
 ### Monster warning
 
 ```sk
 if nearest monster is within 10 blocks:
 	say "Watch out!"
+```
+
+### In a radius
+
+```sk
+if any player is in radius 10 of bot:
+	say "Hello there"
+if nearest cow is nearby:
+	print "There is a cow around here"
 ```
 
 ### Stay near home
@@ -1308,10 +1319,13 @@ Since: 0.1.1
 
 ```pattern
 add %value% to %variable%
-remove %value% from %variable%
+(remove|subtract) %value% from %variable%
+remove (all|every) %value% from %list variable%
+increase %variable% by %value%
+(decrease|reduce) %variable% by %value%
 ```
 
-Changes a number, or puts things in a list and takes them out.
+Changes a number, a length of time or a date, or puts things in a list and takes them out. `remove` takes a thing out of a list once, `remove all` as often as it is there. What you add to a list gets the first free number.
 
 ### Count
 
@@ -1323,7 +1337,8 @@ remove 5 from {visits}
 ### A list
 
 ```sk
-add "Steve" and "Alex" to {friends::*}
+set {friends::*} to "Steve" and "Alex"
+add "Kim" to {friends::*}
 remove "Alex" from {friends::*}
 print {friends::*}
 ```
@@ -1334,10 +1349,10 @@ Type: Effect
 Since: 0.1.1
 
 ```pattern
-(delete|clear) %variable%
+(delete|clear) %variable%[, %variable% ...]
 ```
 
-Forgets a variable or a whole list.
+Forgets a variable or a whole list. Deleting `{a}` leaves the list `{a::*}` alone, and the other way round.
 
 ### One
 
@@ -1465,9 +1480,12 @@ Since: 0.1.1
 
 ```pattern
 (exit|stop) [the] loop
+(exit|stop) (%number%|all) loops
+(exit|stop) [the|%number%|all] (section|sections)
+(exit|stop) [the|%number%|all] (conditional|conditionals)
 ```
 
-Leaves a loop early.
+Leaves a loop early, or several that are inside each other. A section is anything with lines below it; a conditional is an `if`.
 
 ### When there are none left
 
@@ -1487,6 +1505,16 @@ loop bot's inventory:
 		exit loop
 ```
 
+### Two loops at once
+
+```sk
+loop 5 times:
+	loop all chests within 10 blocks:
+		open loop-block
+		if amount of diamonds in chest is at least 1:
+			exit 2 loops
+```
+
 ## Continue
 
 Type: Effect
@@ -1494,9 +1522,10 @@ Since: 0.1.1
 
 ```pattern
 continue [[the] loop]
+continue [the] %number%(st|nd|rd|th) loop
 ```
 
-Skips to the next round of a loop.
+Skips to the next round of a loop. With loops inside each other, the 1st is the outermost.
 
 ### Skip creepers
 
@@ -1559,9 +1588,13 @@ Since: 0.1.1
 [the] nearest (player|monster|villager|mob)
 [the] nearest %profession%
 [the] nearest dropped %item%
+[the] (nearest|closest) %kinds% [[relative] to %place%] [%area%]
+[the] (nearest|closest|furthest) %number% %kinds% [to %place%] [%area%]
 ```
 
 The nearest block, mob, player, villager or dropped item. Looks 64 blocks away unless you say otherwise. Not set if there is none.
+
+With a number it gives a list. Write `or` to look for several kinds at once. The nearest cow to a cow is another cow, not itself. For what can stand for an area, see "In radius".
 
 ### A block
 
@@ -1589,6 +1622,15 @@ set {_wanted} to "emerald ore"
 mine nearest {_wanted}
 ```
 
+### Several kinds, and near another place
+
+```sk
+mine nearest coal ore or iron ore
+go to nearest chest to {home}
+loop nearest 5 cows to bot:
+	print distance to loop-cow
+```
+
 ## All
 
 Type: Expression
@@ -1596,9 +1638,10 @@ Since: 0.1.1
 
 ```pattern
 all [the] %kind% [within %number% [blocks]]
+all [[of] the] %kinds% [%area%]
 ```
 
-Everything of a kind, nearest first. Looks 64 blocks away unless you say otherwise.
+Everything of a kind, nearest first. Looks 64 blocks away unless you say otherwise. `mobs` are all creatures except players, and `entities` are players, mobs, boats and the like, but not dropped items. For what can stand for an area, see "In radius".
 
 ### Count cows
 
@@ -2009,7 +2052,7 @@ How many things are in a list.
 ### A variable
 
 ```sk
-add "a" and "b" to {list::*}
+set {list::*} to "a" and "b"
 print size of {list::*}
 ```
 
@@ -2112,7 +2155,7 @@ Type: Expression
 Since: 0.1.1
 
 ```pattern
-(uppercase|lowercase|length) of %text%
+(uppercase|lowercase|length|character count) of %text%
 %text%'s (uppercase|lowercase|length)
 ```
 
@@ -2141,14 +2184,18 @@ Since: 0.1.1
 ```pattern
 loop-(value|index|number)
 loop-(block|player|item|entity|villager|monster|trade)
+loop-(mob|animal|ore|log|crop|location|distance|%block name%|%mob name%)
+loop-(value|index|block|...)-%number%
+loop-(counter|iteration)[-%number%]
+(previous|next) loop-value
 ```
 
-The current thing in a loop, and its place in the list. After looping a kind of thing you can use its name, such as `loop-block`.
+The current thing in a loop, and its place in the list. After looping a kind of thing you can use its name, such as `loop-block`. When loops are inside each other the innermost is meant; `loop-value-1` is from the outermost, `loop-value-2` from the one in it. `loop-counter` counts the rounds from 1.
 
 ### A list
 
 ```sk
-add "red", "green" and "blue" to {colours::*}
+set {colours::*} to "red", "green" and "blue"
 loop {colours::*}:
 	print "%loop-index%: %loop-value%"
 ```
@@ -2168,13 +2215,22 @@ Since: 0.1.1
 ```pattern
 {name}
 {_name}
+{-name}
 {list::*}
 {list::%value%}
 ```
 
-`{name}` can be used by the whole script until it ends. `{_name}` belongs only to the event or function it is in. `{list::*}` is a list and `{list::1}` is one thing in it.
+Works like in Skript. Capital letters in names don't matter.
 
-### For the whole script
+`{name}` is shared by all scripts and all bots, and is still there after the app has been closed. `{_name}`, with a `_`, belongs only to the event, command or function it is in. `{-name}` is shared but forgotten when the app closes.
+
+`{list::*}` is a list and `{list::1}` is one thing in it. Things can also have names, as in `{homes::steve}`, and hold lists of their own, as in `{homes::steve::*}`. `{list}` and `{list::*}` are separate variables.
+
+Several bots that each need their own value can use their name: `{home::%bot's name%}`.
+
+Saved are numbers, texts, true or false, lengths of time, dates, places, items, trades and blocks with their place. A player is saved as their name. Other mobs and dropped items are forgotten when the app closes. All of it together can be about 50 MB.
+
+### Kept for next time
 
 ```sk
 on start:
@@ -2191,6 +2247,15 @@ on chat:
 on chat:
 	set {_answer} to "You said: %event-message%"
 	say {_answer}
+```
+
+### One per bot
+
+```sk
+on start:
+	if {starts::%bot's name%} is not set:
+		say "This is my first time here"
+	add 1 to {starts::%bot's name%}
 ```
 
 ### One per player
@@ -2210,7 +2275,7 @@ Since: 0.1.1
 %number% (+|-|*|/|^) %number%
 ```
 
-Works out a sum. Use brackets to group. A `+` between texts joins them.
+Works out a sum. Use brackets to group. A `+` between texts joins them. Lengths of time and dates work too.
 
 ### Half
 
@@ -2287,10 +2352,11 @@ Type: Type
 Since: 0.1.1
 
 ```pattern
-%number% (tick|second|minute|hour)[s]
+%number% (tick|second|minute|hour|day|week|month|year)[s]
+%number% minute[s] and %number% second[s]
 ```
 
-A length of time. There are 20 ticks in a second.
+A length of time. There are 20 ticks in a second. It can be kept in a variable, compared, added to another or to a date, and shown in a text. `minutes of {_time}` gives it as a number of whole minutes, and so on for the other units.
 
 ### Wait
 
@@ -2304,6 +2370,14 @@ wait 1.5 seconds
 ```sk
 set {_n} to 10
 wait {_n} seconds
+```
+
+### Add up
+
+```sk
+set {_time} to 1 minute and 30 seconds
+add 45 seconds to {_time}
+print "%{_time}%, or %seconds of {_time}% seconds"
 ```
 
 ## Place
@@ -2476,12 +2550,13 @@ Type: Function
 Since: 0.1.1
 
 ```pattern
-round(%number%)
+round(%number%[, %number%])
 floor(%number%)
-ceil(%number%)
+(ceil|ceiling)(%number%)
+rounded [up|down] %number%
 ```
 
-Turns a number into a whole one: the nearest, the one below or the one above.
+Turns a number into a whole one: the nearest, the one below or the one above. The second number of `round` is how many decimal places to keep.
 
 ### Distance
 
@@ -2502,11 +2577,11 @@ Type: Function
 Since: 0.1.1
 
 ```pattern
-min(%number%, %number%)
-max(%number%, %number%)
+min(%numbers%)
+max(%numbers%)
 ```
 
-The smaller or the larger of two numbers.
+The smallest or the largest of some numbers or a list.
 
 ### Never more than a stack
 
@@ -2604,9 +2679,11 @@ Since: 0.1.1
 if %condition%:
 else if %condition%:
 else:
+if %condition%: <effect>
+%condition%:
 ```
 
-Runs the lines below it only when something is true. A condition on a line of its own, without `if`, ends the event unless it is true.
+Runs the lines below it only when something is true. A condition on a line of its own, without `if` or `:`, skips the rest of the section it is in unless it is true. Directly in an event that ends the event; in a loop it goes on with the next round.
 
 ### Three ways
 
@@ -2617,6 +2694,13 @@ else if bot's health is at least 10:
 	say "Fine"
 else:
 	say "Help!"
+```
+
+### On one line
+
+```sk
+if bot's food is less than 15: eat bread
+else: print "Not hungry"
 ```
 
 ### Without if
@@ -2677,7 +2761,7 @@ loop all coal ore within 16 blocks:
 ### A variable
 
 ```sk
-add "dig" and "rest" to {jobs::*}
+set {jobs::*} to "dig" and "rest"
 loop {jobs::*}:
 	print "%loop-index% is %loop-value%"
 ```
@@ -2721,10 +2805,10 @@ Type: Structure
 Since: 0.1.1
 
 ```pattern
-function <name>([<name>[: <type>], ...]) [:: <type>]:
+[local] function <name>([<name>[: <type>] [= %value%], ...]) [:: <type>]:
 ```
 
-Gives a name to lines you use more than once. The values you pass arrive as local variables. The types are optional.
+Gives a name to lines you use more than once. The values you pass arrive as local variables. The types are optional; with one, passing something else is a mistake. A plural type, such as `numbers`, takes a list, which arrives as `{_name::*}`. A value after `=` is used when nothing is passed.
 
 ### Store something
 
@@ -2747,6 +2831,21 @@ function middle(a: number, b: number) :: number:
 
 on start:
 	print middle(4, 10)
+```
+
+### A list and a default
+
+```sk
+function store_all(items: texts, away: number = 20):
+	open nearest chest within {_away} blocks
+	loop {_items::*}:
+		put all loop-value in chest
+	close chest
+
+on start:
+	set {_junk::*} to "dirt", "gravel" and "cobblestone"
+	store_all({_junk::*})
+	store_all({_junk::*}, 50)
 ```
 
 ## Options
@@ -2805,6 +2904,1831 @@ say "Hello"
 
 ```sk
 wait 5 seconds # give the server some time
+```
+
+## In radius
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all [[of] the]] %kinds% (in|within) [a] radius [of] %number% [blocks] [(of|around|from) %place%]
+[all [[of] the]] %kinds% within %number% [blocks] [(of|around|from) %place%]
+[all [[of] the]] %kinds% in a %number% block radius [(of|around) %place%]
+[all [[of] the]] %kinds% around %place% [in radius %number%]
+nearby %kinds%
+%kinds% (nearby|near %place%)
+```
+
+Everything of a kind around the bot, or around a place, mob or player, nearest first. A kind is `players`, `entities`, `mobs`, `monsters`, `animals`, `villagers`, `items`, `blocks` or the name of any block or mob. Join several with commas, `and` or `or`. `nearby` and `near` look 16 blocks away.
+
+As in Skript, `blocks in radius 5` has the air in it too. `nearby blocks` and `solid blocks in radius 5` don't.
+
+A bot only knows about what the server has sent it: mobs and players up to a few dozen blocks away, and the chunks around it. The bot itself is never in the list. Blocks can be looked for up to 128 blocks away and 50,000 at a time. If there are more, the line fails and says so.
+
+### Greet everyone close by
+
+```sk
+loop all players in radius 10 of bot:
+	send "Hi, you are at %loop-player's position%" to loop-player
+```
+
+### Look around something else
+
+```sk
+set {_target} to nearest villager
+if amount of monsters within 15 blocks of {_target} is at least 1:
+	say "The villager is in danger!"
+```
+
+### Several kinds at once
+
+```sk
+loop cows, pigs and sheep in radius 30 of bot:
+	print "%loop-entity% is %distance to loop-entity% blocks away"
+```
+
+### Blocks around the bot
+
+```sk
+loop blocks in radius 3 of bot where [block input is not air]:
+	print "%loop-block% at %loop-block's position%"
+```
+
+## Shapes and heights
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%kinds% in [a] (radius|sphere) [of] %number% [(of|around) %place%]
+%kinds% in [a] cube [radius] [of] %number% [(of|around) %place%]
+%kinds% in [a] (horizontal radius|disc|circle) [of] %number% [(of|around) %place%]
+%kinds% in [a] cylinder [radius] [of] %number% [(of|around) %place%]
+%kinds% [%area%] between y %number% and %number%
+%kinds% [%area%] (at|above|below) y %number%
+```
+
+Which part of the world to look through. A radius is round. A cube reaches the same number of blocks in every direction, corners too. A horizontal radius looks only at the same height as its middle, and a cylinder looks at every height. The y parts can follow any of them.
+
+### Only where diamonds are
+
+```sk
+loop any diamond ore in cylinder radius 40 of bot between y -60 and -50:
+	print loop-block's position
+```
+
+### The floor around the bot
+
+```sk
+set {_floor::*} to blocks in horizontal radius 2 of block below bot
+print "The bot stands among %{_floor::*}%"
+```
+
+### Everything in a box
+
+```sk
+print amount of stone in cube radius 4 of bot
+print amount of ores in radius 30 below y 0
+```
+
+## Nearest by number
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (1st|2nd|3rd|...) nearest %kinds% [to %place%] [%area%]
+[the] (second|third|fourth|fifth) nearest %kinds% [to %place%] [%area%]
+[the] (furthest|farthest) %kinds% [to %place%] [%area%]
+%number% (nearest|closest|furthest) %kinds% [to %place%] [%area%]
+```
+
+Not the nearest, but the one after it, the one furthest away, or the first few.
+
+### If the nearest chest is full
+
+```sk
+open 2nd nearest chest
+put all cobblestone in chest
+close chest
+```
+
+### Three trees
+
+```sk
+loop 3 nearest oak logs:
+	mine loop-block
+```
+
+### Far away from the others
+
+```sk
+follow furthest player in radius 50 of bot for 1 minute
+```
+
+## Weakest and strongest
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (weakest|strongest) %kinds% [%area%]
+[the] (lowest|highest) %kinds% [%area%]
+```
+
+The mob or player with the least or most health, or the thing lowest down or highest up.
+
+### Finish off the weak
+
+```sk
+attack weakest monster in radius 8 of bot
+```
+
+### The top of a tree
+
+```sk
+print highest oak log in radius 10 of bot's y
+```
+
+## Visible, exposed and surface
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all [the]] visible %kinds% [%area%]
+%kinds% [that] [the] bot can see [%area%]
+%kinds% [%area%] in (view|sight)
+[all [the]] exposed %blocks% [%area%]
+[all [the]] surface %blocks% [%area%]
+```
+
+Visible things have nothing between them and the bot's eyes. Which way the bot faces makes no difference, and it sees through glass. Exposed blocks touch air on at least one side. Surface blocks have nothing but air above them. These words also work after `nearest`.
+
+### Where are the players it can see?
+
+```sk
+set {places::*} to locations of all visible players in radius 50 of bot
+loop {places::*}:
+	print "Someone is at %loop-value%"
+```
+
+### Ore without digging
+
+```sk
+mine nearest exposed coal ore within 30 blocks
+```
+
+### Hide from monsters
+
+```sk
+if any monster is visible to bot:
+	say "I can see a %nearest monster that bot can see%!"
+```
+
+## Is visible
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%entity/block% is [not] visible [to bot]
+%entity/block% is [not] in (view|sight)
+```
+
+True if nothing stands between the bot's eyes and a mob, player or block. Of a list, all have to be visible.
+
+### Only fight what it sees
+
+```sk
+if nearest zombie is visible:
+	attack nearest zombie
+```
+
+### Lost sight
+
+```sk
+if nearest player is not visible to bot:
+	say "Where did you go?"
+```
+
+## Is looking at
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%player% is [not] looking at (bot|%place%)
+%players% [%area%] looking at (bot|%place%)
+```
+
+True if a player looks straight at the bot, or at a mob, block or place, with nothing in between. The second line gives a list of those who do. Mobs turn their heads without the server saying so clearly, so this is only reliable for players.
+
+### Staring is rude
+
+```sk
+if nearest player is looking at bot:
+	say "What are you looking at?"
+```
+
+### Everyone who watches
+
+```sk
+loop players in radius 20 of bot looking at bot:
+	send "I see you" to loop-player
+```
+
+## Any, every and none
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+any %kind% [%area%] (is|has|...) ...
+(every|each) %kind% [%area%] (is|has|...) ...
+no %kind% [%area%] (is|has|...) ...
+(any|all|none) of %list% (is|are|has|...) ...
+(any|no) %kind% [%area%]
+```
+
+Checks each thing in a list. Any needs one for which it is true, every needs all of them, and none needs there to be nothing for which it is true. An empty list has none for which it is true, so every is false for it too.
+
+### Somebody is close
+
+```sk
+if any player is in radius 10 of bot:
+	stop moving
+```
+
+### All of a list
+
+```sk
+set {scores::*} to 4, 8 and 15
+if all of {scores::*} are more than 3:
+	say "Well done everyone"
+if none of {scores::*} is more than 20:
+	say "Nobody got more than 20"
+```
+
+### Nobody around
+
+```sk
+if no player is in radius 30 of bot:
+	stop script
+```
+
+## There is
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+there (is|are|isn't|aren't) [a|an|any|no] %kind% [%area%]
+there (is|are) [at least|at most|more than|less than] %number% %kinds% [%area%]
+[the] radius [of] %number% (of|around) %place% (contains|doesn't contain) [a|an|any|no] %kind%
+```
+
+Whether something is around. Looks 64 blocks away unless you say otherwise.
+
+### Count monsters
+
+```sk
+if there are at least 3 monsters in radius 12 of bot:
+	say "Too many of them, I'm leaving"
+	go to {home}
+```
+
+### Wait for someone
+
+```sk
+wait until radius 10 of bot contains a player for up to 5 minutes
+say "At last!"
+```
+
+### Water for the farm
+
+```sk
+if there is no water within 4 blocks of bot:
+	say "Too dry here"
+```
+
+## Is a kind of thing
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%entity% is [not] (a player|a monster|an animal|a mob) [or ...]
+%block% is [not] (an ore|a log|ripe|fully grown)
+```
+
+Whether something belongs to a group.
+
+### Leave players alone
+
+```sk
+loop entities in radius 5 of bot:
+	if loop-entity is not a player:
+		print "%loop-entity% isn't a player"
+```
+
+### Only harvest what is ready
+
+```sk
+loop all wheat within 10 blocks:
+	if loop-block is fully grown:
+		mine loop-block
+```
+
+## Filter
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% (where|that match) \[%condition%\]
+%list% (where|that match) (%condition%)
+%list% whose %property% (is|contains|...) ...
+%kinds% that (is|are|has|...) ...
+```
+
+Only the things in a list for which a condition is true. Inside the brackets `input` is the thing being looked at.
+
+### Players by name
+
+```sk
+loop all players where [input's name contains "bot"]:
+	print "%loop-player% may be a bot"
+```
+
+### Farmland with nothing on it
+
+```sk
+set {empty::*} to farmland in radius 10 of bot where [block above block input is air]
+print "%amount of {empty::*}% places to plant"
+```
+
+### Hurt animals
+
+```sk
+print all cows whose health is less than 5
+go to nearest villager that is within 20 blocks of {home}
+```
+
+### A list of numbers
+
+```sk
+set {numbers::*} to 3, 12 and 25
+print {numbers::*} where [input is more than 10]
+```
+
+## Input
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[%type%] input
+input index
+```
+
+The thing a filter, or a `sort`, `transform` or `mapped`, is looking at, and its index in the list. In a filter over blocks, mobs or items you can also write just `block`, `entity` or `item`.
+
+### Leave out some
+
+```sk
+loop {homes::*} where [input index is not "secret"]:
+	print "%loop-index%: %loop-value%"
+```
+
+### Say what it is
+
+```sk
+print entities in radius 20 where [entity input is not a player]
+```
+
+## Except
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% (except|excluding|not including|other than) %things%
+```
+
+A list without some of the things in it. Give names of players, kinds of mobs or blocks, or a variable.
+
+### Not the owner
+
+```sk
+follow nearest player except "Steve" for 1 minute
+```
+
+### Everything but dirt
+
+```sk
+loop nearby blocks except dirt, grass block and stone:
+	print loop-block
+```
+
+## Sorted by
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% sorted by distance [(to|from) %place%] [%order%]
+%list% sorted by (health|name|height|amount) [%order%]
+```
+
+A list in another order. It goes from lowest to highest, or the other way round if you add `from highest to lowest`, `in descending order`, `furthest first` or `highest first`.
+
+### Weakest first
+
+```sk
+loop monsters in radius 10 of bot sorted by health:
+	attack loop-monster
+```
+
+### From the top down
+
+```sk
+loop oak logs in radius 6 of bot sorted by height from highest to lowest:
+	print loop-block's y
+```
+
+### Closest to home
+
+```sk
+loop all chests sorted by distance to {home}:
+	print loop-block's position
+```
+
+## Properties of a list
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(locations|positions|names|types|healths|amounts|jobs) of %list%
+(location|name|type|health|...) of %list%
+```
+
+The same property of everything in a list, in the same order.
+
+### Where everyone is
+
+```sk
+print locations of all players in radius 50 of bot
+```
+
+### Who is here
+
+```sk
+say "Hello %names of all players in radius 20 of bot%"
+```
+
+## Distances
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+distances (to|of) %list% [from %place%]
+```
+
+How far each thing in a list is from the bot, or from another place.
+
+### To every cow
+
+```sk
+print distances to all cows
+```
+
+### From home
+
+```sk
+set {far::*} to distances of all players from {home}
+print {far::*}
+```
+
+## Groups of blocks
+
+Type: Type
+Since: 0.2.0
+
+```pattern
+ores|logs|leaves|planks|wool|beds|doors|signs|saplings|flowers|...
+any %block%
+containers
+crops
+(ripe|fully grown) %crop%
+(water|lava) sources
+```
+
+Blocks that belong together. The last part of a block's name stands for all blocks that end like that, so `ores` are all kinds of ore and `beds` are beds of every colour. `any diamond ore` is also the one in deepslate. Containers are chests, barrels, hoppers and shulker boxes. Sources are water or lava that doesn't flow, which is what a bucket needs.
+
+### Any ore
+
+```sk
+mine nearest ore within 20 blocks
+```
+
+### Harvest a field
+
+```sk
+loop ripe crops in radius 15 of bot:
+	mine loop-block
+collect items
+```
+
+### Water for a bucket
+
+```sk
+go to nearest water source
+```
+
+## Vein and tree
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] vein (of|at) %block%
+[the] [whole] tree (at|of) %block%
+[all [the]] (blocks connected to|connected blocks of) %block%
+```
+
+All blocks of the same kind that touch each other, starting from one of them. Corners count too. A vein also has the same ore in deepslate. A tree is its logs, from the bottom up, and has to start at a log. This stops at 1024 blocks.
+
+### A whole vein
+
+```sk
+set {vein::*} to vein of nearest coal ore
+loop {vein::*}:
+	mine loop-value
+```
+
+### Cut down a tree
+
+```sk
+mine whole tree at nearest log
+collect items
+```
+
+### How big is it?
+
+```sk
+print amount of blocks connected to nearest clay
+```
+
+## Free spot
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] nearest (free spot|place to stand) [to %place%] [%area%]
+[all [the]] (free spots|places to stand) [%area%]
+```
+
+Places where a bot fits: air for its feet and its head, with something to stand on.
+
+### Next to a chest
+
+```sk
+go to nearest free spot to nearest chest
+```
+
+### Somewhere to go
+
+```sk
+go to random element of free spots in radius 10 of bot
+```
+
+## Starts or ends with
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%text% (starts|start) with %text%
+%text% (ends|end) with %text%
+%text% (doesn't|does not) (start|end) with %text%
+```
+
+Looks at how a text begins or ends. Capital letters don't matter.
+
+### Messages for the bot
+
+```sk
+on chat:
+	event-message starts with "bot,"
+	say "You called?"
+```
+
+### Questions
+
+```sk
+on chat:
+	if event-message ends with "?":
+		say "Good question"
+```
+
+## Is between
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%value% (is|are) between %value% and %value%
+%value% (isn't|is not|aren't|are not) between %value% and %value%
+```
+
+Compares numbers, lengths of time or dates. The ends count too, and may be in any order.
+
+### Height
+
+```sk
+if bot's y is between 5 and 16:
+	print "Good height for diamonds"
+```
+
+### A number from chat
+
+```sk
+on chat:
+	set {_n} to event-message parsed as integer
+	if {_n} is not between 1 and 64:
+		stop
+	drop {_n} dirt
+```
+
+## Is in list
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%value% (is|are) in %list/text%
+%value% (isn't|is not|aren't|are not) in %list/text%
+%value% (is|are) [not] (any|one) of %list%
+```
+
+True if a list has the thing in it, or a text has the other text in it. If you ask about several things at once with `in`, all of them have to be there.
+
+### Only friends
+
+```sk
+on start:
+	set {friends::*} to "Steve" and "Alex"
+
+on chat:
+	event-player is in {friends::*}
+	say "Hello friend"
+```
+
+### One of several
+
+```sk
+if block below bot is any of dirt, grass block and sand:
+	print "Soft ground"
+```
+
+## Was more or less than ago
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%date% (was|were) [not] (more|less) than %time% [ago]
+%date% is [not] (before|after) %date%
+```
+
+Compares a date you kept with the current time or with another date.
+
+### Once a minute
+
+```sk
+on chat:
+	if {_none} is set:
+		stop
+	if {hello::%event-player%} was less than 1 minute ago:
+		stop
+	set {hello::%event-player%} to now
+	say "Hello %event-player%"
+```
+
+### Later than
+
+```sk
+set {_end} to 5 minutes from now
+while now is before {_end}:
+	mine nearest cobblestone
+	wait 1 second
+```
+
+## Replace in text
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+replace [all|every|[the] first] %texts% in %variable% with %text% [with case sensitivity]
+replace [all|every|[the] first] %texts% with %text% in %variable% [with case sensitivity]
+```
+
+Changes parts of a text in a variable, or of every text in a list. Capital letters only matter if you ask for it.
+
+### Clean up a message
+
+```sk
+on chat:
+	set {_text} to event-message
+	replace all "," and "!" in {_text} with ""
+	print {_text}
+```
+
+### Only the first
+
+```sk
+set {_text} to "one one"
+replace the first "one" in {_text} with "two"
+print {_text}
+```
+
+## Sort list
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+sort %list variable% [in (ascending|descending) order] [(by|based on) %value%]
+```
+
+Puts a list in order: numbers by size and texts by letter. After `by`, `input` stands for each thing.
+
+### Highest first
+
+```sk
+set {_scores::*} to 5, 12 and 8
+sort {_scores::*} in descending order
+print {_scores::*}
+```
+
+### By length
+
+```sk
+set {_names::*} to "Alexander", "Kim" and "Steve"
+sort {_names::*} by length of input
+print {_names::*}
+```
+
+## Change each in list
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+(transform|map) %list variable% (using|with) %value%
+```
+
+Replaces each thing in a list with something worked out from it. `input` stands for the thing and `input index` for its place in the list.
+
+### Double
+
+```sk
+set {_n::*} to 1, 2 and 3
+transform {_n::*} using input * 2
+print {_n::*}
+```
+
+### Tidy names
+
+```sk
+set {_names::*} to "  steve", "alex "
+transform {_names::*} using trimmed input
+print join {_names::*} with "/"
+```
+
+## Effect with condition
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+%effect% if %condition%
+```
+
+Does something only if the condition behind it is true.
+
+### Eat when hungry
+
+```sk
+every 10 seconds:
+	eat bread if bot's food is less than 15
+```
+
+### Leave a loop
+
+```sk
+loop 64 times:
+	mine nearest coal ore
+	exit loop if bot's health is less than 10
+```
+
+## Sorted, reversed and shuffled
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+sorted %list%
+alphabetically sorted %list%
+reversed %list%
+shuffled %list%
+```
+
+The same list in another order. The list itself stays as it is.
+
+### In order
+
+```sk
+set {_n::*} to 3, 1 and 2
+print sorted {_n::*}
+print reversed sorted {_n::*}
+```
+
+### A different round each time
+
+```sk
+loop shuffled ("oak log", "birch log" and "spruce log"):
+	print "Next: %loop-value%"
+```
+
+## Element of list
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (first|last) element (of|from|out of) %list%
+[the] (first|last) %number% elements (of|from|out of) %list%
+[the] %number%(st|nd|rd|th) [last] element (of|from|out of) %list%
+elements (from|between) %number% (to|and) %number% (of|from|out of) %list%
+%number% random [distinct] elements (of|from|out of) %list%
+```
+
+Picks something out of a list. Not set if there is no such element. `distinct` never picks the same one twice.
+
+### First and last
+
+```sk
+set {_queue::*} to "Steve", "Alex" and "Kim"
+print first element of {_queue::*}
+print 2nd element of {_queue::*}
+print last 2 elements of {_queue::*}
+```
+
+### Pick a team
+
+```sk
+on chat:
+	event-message is "teams"
+	set {_all::*} to "Steve", "Alex", "Kim" and "Sam"
+	say "Team 1: %2 random distinct elements of {_all::*}%"
+```
+
+## Indexes of list
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all [[of] the]] (indices|indexes) of %list% [in (ascending|descending) order]
+sorted (indices|indexes) of %list% [in (ascending|descending) order]
+```
+
+The names or numbers under which the things in a list are kept. With an order, they are sorted by the things.
+
+### Who has a home
+
+```sk
+set {homes::steve} to bot's position
+print "Homes: %indices of {homes::*}%"
+```
+
+### Best players
+
+```sk
+set {points::steve} to 5
+set {points::alex} to 9
+set {_best::*} to sorted indices of {points::*} in descending order
+print "Winner: %{_best::1}%"
+```
+
+## Position in text or list
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] [first|last] (index|position) of [value] %value% in %text/list%
+[all [the]] (indices|indexes|positions) of [value] %value% in %text/list%
+```
+
+Where something is: which character of a text, counted from 1, or its index in a list. Not set if it isn't there.
+
+### In a text
+
+```sk
+set {_i} to index of ":" in "ore: diamond"
+print {_i}
+```
+
+### In a list
+
+```sk
+set {_jobs::*} to "dig", "sell" and "rest"
+print "Rest is number %index of "rest" in {_jobs::*}%"
+```
+
+## Join
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(join|concat|concatenate) %list% [(with|using|by) [[the] delimiter] %text%]
+```
+
+Makes one text out of a list, with something between the parts.
+
+### With commas
+
+```sk
+set {_names::*} to "Steve", "Alex" and "Kim"
+say join {_names::*} with ", "
+```
+
+### Everything the bot has
+
+```sk
+print join bot's inventory with " | "
+```
+
+## Split
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+split %text% (at|using|by) [[the] delimiter] %text% [with case sensitivity] [without [the] trailing [empty] text]
+%text% split (at|using|by) [[the] delimiter] %text%
+```
+
+Cuts a text into a list.
+
+### At commas
+
+```sk
+set {_parts::*} to split "dig,sell,rest" at ","
+loop {_parts::*}:
+	print loop-value
+```
+
+### Letters
+
+```sk
+print size of (split "hello" at "")
+```
+
+## Words and arguments of a text
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all [the]] (words|arguments|args) of %text%
+[the] (word|argument|arg) %number% of %text%
+[the] (first|last|%number%(st|nd|rd|th)) (word|argument) of %text%
+[the] (first|last) %number% (words|arguments) of %text%
+```
+
+The words of a text, split at spaces. A word that isn't there is not set.
+
+### An order in chat
+
+```sk
+on chat:
+	first word of event-message is "drop"
+	set {_n} to argument 2 of event-message parsed as integer
+	if {_n} is not set:
+		say "Drop how many?"
+		stop
+	drop {_n} dirt
+```
+
+### Each word
+
+```sk
+loop words of "go dig rest":
+	print "%loop-index%: %loop-value%"
+```
+
+## Mapped
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% (mapped|transformed) (using|with) \[%value%\]
+```
+
+A list with each thing replaced by something worked out from it. `input` stands for the thing and `input index` for its place in the list.
+
+### Add something
+
+```sk
+set {_names::*} to "steve" and "alex"
+print {_names::*} mapped using ["%input index%. %input%"]
+```
+
+### Types of monsters nearby
+
+```sk
+print all monsters within 20 blocks mapped using [input's type]
+```
+
+## Integers and numbers in a range
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all] (integers|numbers) (from|between) %number% (to|and) %number%
+```
+
+A list that counts from one number to another, up or down.
+
+### Count
+
+```sk
+loop integers from 1 to 5:
+	print loop-value
+```
+
+### Count down
+
+```sk
+loop integers from 3 to 1:
+	say loop-value
+	wait 1 second
+say "Go!"
+```
+
+## Keyed list
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(keyed|indexed) %list%
+```
+
+Copying a list numbers its things anew from 1, also when passing it to a function. This keeps the names they have.
+
+### Keep the names
+
+```sk
+set {_prices::bread} to 2
+set {_prices::apple} to 1
+set {_copy::*} to keyed {_prices::*}
+print {_copy::bread}
+```
+
+### Without it
+
+```sk
+set {_prices::bread} to 2
+set {_copy::*} to {_prices::*}
+print {_copy::1}
+```
+
+## Recursive size
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+recursive (size|amount|number) of %list variable%
+```
+
+How many things are in a list and in all lists inside it.
+
+### Everything below a name
+
+```sk
+set {_home::steve::1} to "bed"
+set {_home::steve::2} to "farm"
+set {_home::alex::1} to "tower"
+print recursive size of {_home::*}
+```
+
+### Compared with the plain size
+
+```sk
+set {_a::x} to 1
+set {_a::x::y} to 2
+print "%size of {_a::*}% and %recursive size of {_a::*}%"
+```
+
+## Part of text
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (first|last) [%number%] (character|characters) of %text%
+[the] characters [from] %number% (to|and) %number% of %text%
+[the] (character %number%|%number%(st|nd|rd|th) character|character at %number%) of %text%
+[the] characters at %numbers% of %text%
+[the] (part|substring|subtext) of %text% (between|from) [(character|characters|index)] %number% (and|to) %number%
+```
+
+A piece of a text. Characters are counted from 1.
+
+### What follows a word
+
+```sk
+on chat:
+	event-message starts with "say "
+	say part of event-message between 5 and 100
+```
+
+### Start and end
+
+```sk
+print first 3 characters of "diamond"
+print last character of "diamond"
+print characters 2 to 5 of "diamond"
+```
+
+## Case of text
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%text% in (upper|lower|[lenient|strict] (proper|title)) case
+(uppercase|lowercase|proper case|title case|capitalised) %text%
+```
+
+Changes the capital letters. Proper case starts every word with one; `strict` also makes the other letters small.
+
+### A tidy name
+
+```sk
+print "diamond PICKAXE" in strict proper case
+```
+
+### Shout
+
+```sk
+on chat:
+	say event-message in upper case
+```
+
+## Trimmed
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+trimmed %text%
+```
+
+A text without the spaces at its start and end.
+
+### Clean input
+
+```sk
+on chat:
+	set {_text} to trimmed event-message
+	print "[%{_text}%]"
+```
+
+### After a colon
+
+```sk
+set {_parts::*} to split "ore: iron" at ":"
+print trimmed {_parts::2}
+```
+
+## Repeated
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%text% repeated %number% times
+```
+
+The same text several times in a row.
+
+### A line
+
+```sk
+print "-" repeated 20 times
+```
+
+### A health bar
+
+```sk
+print "|" repeated bot's health times
+```
+
+## Parsed as
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%text% parsed as [a|an] (integer|number|boolean|time span|date|location|player|item|block|mob|text)
+%text% parsed as "text with %type% in it"
+```
+
+Reads a value out of a text. It is not set when the text isn't that. In the second form each type between percent signs is something to read, and the result is a list of them. That list is empty when the text doesn't fit.
+
+### A number from chat
+
+```sk
+on chat:
+	set {_n} to event-message parsed as integer
+	if {_n} is not set:
+		say "That's not a whole number"
+	else:
+		say "Twice that is %{_n} * 2%"
+```
+
+### A whole sentence
+
+```sk
+on chat:
+	set {_order::*} to event-message parsed as "give me %integer% %item%"
+	if {_order::*} is empty:
+		stop
+	drop {_order::1} of {_order::2}
+```
+
+### Yes or no
+
+```sk
+on chat:
+	set {_answer} to event-message parsed as boolean
+	if {_answer} is true:
+		say "Great"
+```
+
+## Otherwise
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%value% otherwise %value%
+%value% ? %value%
+```
+
+The first value, or the second if the first is not set.
+
+### A default
+
+```sk
+set {_name} to {nickname} otherwise "nobody"
+print {_name}
+```
+
+### In a text
+
+```sk
+on chat:
+	say "You have %{points::%event-player%} ? 0% points"
+```
+
+## If else value
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%value% if %condition%[,] (else|otherwise) %value%
+```
+
+One of two values, depending on a condition.
+
+### Day or night words
+
+```sk
+print "hurt" if bot's health < 20 else "fine"
+```
+
+### Singular and plural
+
+```sk
+set {_n} to amount of diamonds
+say "I have %{_n}% %"diamond" if {_n} is 1 else "diamonds"%"
+```
+
+## Whether
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+whether %condition%
+```
+
+A condition as true or false, to keep it for later.
+
+### Remember it
+
+```sk
+set {_hungry} to whether bot's food is less than 15
+print "Hungry: %{_hungry}%"
+```
+
+### Pass it on
+
+```sk
+function report(safe: boolean):
+	print "Safe" if {_safe} is true else "Danger"
+
+report(whether bot's health is greater than 10)
+```
+
+## Now
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+now
+[the] unix timestamp [of %date%]
+[the] unix date of %number%
+```
+
+The current date and time. A unix timestamp is the number of seconds since 1970.
+
+### How long it took
+
+```sk
+set {_start} to now
+mine nearest oak log
+print "That took %time since {_start}%"
+```
+
+### As a number
+
+```sk
+print unix timestamp
+print unix date of 1700000000
+```
+
+## Time since and until
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] time since %date%
+[the] time (until|remaining until) %date%
+%time% (ago|in the past|before %date%)
+%time% (later|from now|in the future|after %date%)
+[the] difference between %value% and %value%
+```
+
+Goes from dates to lengths of time and back. `time until` is 0 seconds when the date has passed.
+
+### When was the last visit
+
+```sk
+on player join:
+	if {seen::%event-player%} is set:
+		say "Welcome back after %time since {seen::%event-player%}%"
+	set {seen::%event-player%} to now
+```
+
+### A deadline
+
+```sk
+set {_end} to 10 seconds from now
+while now is before {_end}:
+	print time until {_end}
+	wait 2 seconds
+```
+
+## Formatted date
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%date% formatted [human-readable] [(as|with) %text%]
+formatted [human-readable] %date% [(as|with) %text%]
+```
+
+A date as text. In the format `yyyy` is the year, `MM` the month, `dd` the day, `HH` the hour, `mm` the minute and `ss` the second. Put other words between single quotes.
+
+### The time
+
+```sk
+on chat:
+	event-message is "time"
+	say "It's %now formatted as "HH:mm"% here"
+```
+
+### Date and time
+
+```sk
+print now formatted
+print now formatted as "dd.MM.yyyy 'at' HH:mm"
+```
+
+## Command arguments
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (arg|argument)[-| ]%number%
+[the] (first|last|%number%(st|nd|rd|th)) argument
+[the] <type> argument
+[all [the]] (arguments|args)
+```
+
+What was written after a command. Only inside `command`. One that was left out is not set.
+
+### By number
+
+```sk
+command /repeat <integer> <text>:
+	trigger:
+		loop arg-1 times:
+			say arg-2
+			wait 1 second
+```
+
+### By type
+
+```sk
+command /double <number>:
+	trigger:
+		say number argument * 2
+```
+
+## Sine, cosine and others
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+(sin|cos|tan)(%number%)
+(asin|acos|atan)(%number%)
+atan2(%number%, %number%)
+```
+
+Angles are in degrees. `atan2` takes x first and then y.
+
+### Walk in a circle
+
+```sk
+set {_x} to bot's x
+set {_z} to bot's z
+loop 8 times:
+	set {_angle} to loop-number * 45
+	go to location({_x} + 5 * cos({_angle}), bot's y, {_z} + 5 * sin({_angle}))
+```
+
+### An angle
+
+```sk
+print round(atan2(3, 4), 1)
+```
+
+## Logarithm and powers of e
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+ln(%number%)
+log(%number%[, %number%])
+exp(%number%)
+```
+
+`log` uses base 10 unless you give another as the second number. `ln` uses e, and `exp` is the other way round.
+
+### How often to double
+
+```sk
+print log(64, 2)
+```
+
+### There and back
+
+```sk
+print round(ln(exp(3)))
+```
+
+## Sum and product
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+sum(%numbers%)
+product(%numbers%)
+```
+
+Adds or multiplies numbers or a whole list.
+
+### A list
+
+```sk
+set {_n::*} to 5, 10 and 20
+print "%sum({_n::*})% in all, %sum({_n::*}) / size of {_n::*}% on average"
+```
+
+### Written out
+
+```sk
+print product(2, 3, 4)
+```
+
+## Clamp
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+clamp(%numbers%, %number%, %number%)
+```
+
+Keeps a number, or each in a list, between a smallest and a largest one.
+
+### At most a stack
+
+```sk
+on chat:
+	set {_n} to event-message parsed as number
+	if {_n} is set:
+		drop clamp({_n}, 1, 64) dirt
+```
+
+### Several
+
+```sk
+set {_n::*} to -5, 5 and 50
+print clamp({_n::*}, 0, 10)
+```
+
+## Date
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+date(%number%, %number%, %number%[, %number%[, %number%[, %number%[, %number%]]]])
+```
+
+A date from the year, month and day, and if you want the hour, minute, second and millisecond.
+
+### Days until
+
+```sk
+print "%days of time until date(2030, 1, 1)% days until 2030"
+```
+
+### With a time
+
+```sk
+print date(2030, 1, 1, 18, 30) formatted as "HH:mm"
+```
+
+## Number and text helpers
+
+Type: Function
+Since: 0.2.0
+
+```pattern
+formatNumber(%number%)
+toBase(%number%, %number%)
+fromBase(%text%, %number%)
+calcExperience(%number%)
+concat(%values%)
+```
+
+`formatNumber` puts a comma after each thousand. `toBase` and `fromBase` write and read numbers in another base. `calcExperience` is the experience needed for a level, counted from 0. `concat` makes one text of everything.
+
+### Large numbers
+
+```sk
+print formatNumber(1234567)
+```
+
+### Other bases
+
+```sk
+print toBase(255, 16)
+print fromBase("ff", 16)
+```
+
+### Experience for level 30
+
+```sk
+print calcExperience(30)
+```
+
+## If any and if all
+
+Type: Section
+Since: 0.2.0
+
+```pattern
+[else] if (any|at least one) [of]:
+[else] if [all]:
+then [run]:
+```
+
+Several conditions, one on each line. The lines below `then` run if any of them is true, or if all are.
+
+### Any
+
+```sk
+if any:
+	bot's health is less than 6
+	bot's food is less than 4
+then:
+	say "I'm in trouble"
+else:
+	say "All good"
+```
+
+### All
+
+```sk
+if all:
+	bot has diamond pickaxe
+	bot has room
+	nearest diamond ore exists
+then:
+	mine nearest diamond ore
+```
+
+## Do while
+
+Type: Section
+Since: 0.2.0
+
+```pattern
+do while %condition%:
+```
+
+Like `while`, but the lines run once before the condition is looked at.
+
+### At least once
+
+```sk
+do while bot has room:
+	mine nearest cobblestone
+	exit loop if it failed
+```
+
+### Try until it works
+
+```sk
+set {_tries} to 0
+do while {_tries} < 5:
+	add 1 to {_tries}
+	go to nearest chest
+	exit loop if it worked
+```
+
+## For each
+
+Type: Section
+Since: 0.2.0
+
+```pattern
+(for [each]|loop) [value] %variable% in %list%:
+(for [each]|loop) (index|key) %variable% in %list%:
+(for [each]|loop) [index|key] %variable%(,| and) [value] %variable% in %list%:
+```
+
+Loops a list and puts each thing in a variable of your own. With two variables the first gets the index.
+
+### One variable
+
+```sk
+for each {_chest} in all chests within 10 blocks:
+	open {_chest}
+	put everything in chest
+	close chest
+```
+
+### Index and thing
+
+```sk
+set {points::steve} to 5
+set {points::alex} to 9
+for each {_who}, {_points} in {points::*}:
+	print "%{_who}% has %{_points}%"
+```
+
+## Default variables
+
+Type: Structure
+Since: 0.2.0
+
+```pattern
+variables:
+	{<name>} = %value%
+```
+
+Gives variables a value if they don't have one yet. A name can have types between percent signs, such as `{money::%player%}`; that is what such a variable is until it is set. Works for `{name}` and `{-name}`, not for `{_name}`.
+
+### Settings that are kept
+
+```sk
+variables:
+	{visits} = 0
+
+on start:
+	add 1 to {visits}
+	print "Started %{visits}% times"
+```
+
+### For each player
+
+```sk
+variables:
+	{money::%player%} = 100
+
+on chat:
+	event-message is "money"
+	say "%event-player% has %{money::%event-player%}% coins"
+```
+
+## Command
+
+Type: Structure
+Since: 0.2.0
+
+```pattern
+command [/|!]<name> [<<type>>] [\[<<type>>\]] [<<name>: <type> = %value%>]:
+	aliases: <name>, <name>
+	usage: <text>
+	description: <text>
+	trigger:
+```
+
+A command for the bot that other players write in chat. Players can't send a message that starts with `/`, so `/name` is called with `!name`. Another sign in front, such as `?name`, is kept.
+
+Arguments go between `<` and `>`: a type, or a name and a type, such as `<amount: integer>`. With a name it also arrives as `{_amount}`. Arguments in square brackets can be left out. If what someone writes doesn't fit, the bot privately tells them the usage.
+
+### Without arguments
+
+```sk
+command /come:
+	trigger:
+		go to event-player
+		say "Here I am"
+```
+
+### With arguments
+
+```sk
+command /give <amount: integer> <what: item>:
+	aliases: drop
+	usage: !give 5 dirt
+	trigger:
+		go to event-player
+		drop {_amount} of {_what}
+		if it failed:
+			say failure reason
+```
+
+### Something that can be left out
+
+```sk
+command /dance [<times: integer = 3>]:
+	description: Jumps a few times
+	trigger:
+		loop {_times} times:
+			jump
+			wait 1 second
 ```
 
 ## On respawn
@@ -3782,7 +5706,7 @@ on player leaving 20 blocks:
 	print "%event-player% is gone"
 ```
 
-## Place
+## Place block
 
 Type: Effect
 Since: 0.2.0
@@ -5181,10 +7105,9 @@ Since: 0.2.0
 
 ```pattern
 %entity% is [not] hostile
-%entity% is [not] a player
 ```
 
-If something is a kind of mob that attacks players, or is a player.
+If something is a kind of mob that attacks players.
 
 ### When something appears
 
@@ -5194,12 +7117,11 @@ on spawn:
 		print "Watch out for the %event-entity%"
 ```
 
-### Friend or foe
+### Nothing to fear
 
 ```sk
-on player coming within 10 blocks:
-	if event-entity is a player:
-		say "Hi %event-player%"
+if nearest mob is not hostile:
+	print "All good"
 ```
 
 ## Is wearing
@@ -5412,33 +7334,6 @@ if bot's held item is not damaged:
 ```sk
 if bot's held item is edible:
 	use held item
-```
-
-## Is fully grown
-
-Type: Condition
-Since: 0.2.0
-
-```pattern
-%block% is [not] (fully grown|ripe)
-```
-
-If a crop is ready to harvest.
-
-### One plant
-
-```sk
-if nearest wheat is ripe:
-	mine nearest wheat
-```
-
-### Help it grow
-
-```sk
-while nearest carrots is not fully grown:
-	use bone meal on nearest carrots
-	if it failed:
-		exit loop
 ```
 
 ## Is open or turned on

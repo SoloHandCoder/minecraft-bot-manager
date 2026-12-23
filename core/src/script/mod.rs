@@ -4,25 +4,31 @@
 //! the bot it controls, and can always be stopped.
 
 mod act_ast;
+mod args;
 mod ast;
+mod data_ast;
 mod groups;
 mod interp;
 mod item;
 mod lexer;
 mod names;
+mod near;
 mod parser;
+mod time;
 mod value;
+mod vars;
 mod watch;
 mod world;
 
-use std::{sync::Arc, thread};
+use std::{sync::Arc, thread, time::Duration};
 
 use tokio_util::sync::CancellationToken;
 
 pub use interp::GameEvent;
+pub use vars::Variables;
 pub use watch::{Watch, Watcher};
 
-use crate::bot::Session;
+use crate::{bot::Session, types::LogKind};
 
 /// Functions that call each other go deep into the stack.
 const STACK: usize = 64 * 1024 * 1024;
@@ -41,6 +47,16 @@ pub enum Outcome {
     Failed(String),
 }
 
+impl Outcome {
+    pub fn describe(&self, name: &str) -> (LogKind, String) {
+        match self {
+            Self::Finished => (LogKind::Info, format!("Finished \"{name}\"")),
+            Self::Stopped => (LogKind::Info, format!("Stopped \"{name}\"")),
+            Self::Failed(e) => (LogKind::Error, format!("\"{name}\" failed: {e}")),
+        }
+    }
+}
+
 /// Reports the first mistake, with its line number.
 pub fn check_syntax(source: &str) -> Result<(), String> {
     parser::parse(source).map(|_| ())
@@ -51,6 +67,7 @@ pub fn start(
     name: &str,
     source: &str,
     print: Print,
+    variables: Arc<Variables>,
     done: impl FnOnce(Outcome) + Send + 'static,
 ) -> RunningScript {
     let stop = CancellationToken::new();
@@ -65,7 +82,7 @@ pub fn start(
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let body = world::BotBody::new(session.clone(), print);
-                let outcome = run(&source, &stop, &body);
+                let outcome = run(&source, &stop, &body, &variables);
                 // Don't leave the bot walking or digging.
                 world::let_go_and_wait(&session);
                 outcome
@@ -77,7 +94,12 @@ pub fn start(
     running
 }
 
-fn run<B: interp::Body>(source: &str, stop: &CancellationToken, body: &B) -> Outcome {
+fn run<B: interp::Body>(
+    source: &str,
+    stop: &CancellationToken,
+    body: &B,
+    variables: &Arc<Variables>,
+) -> Outcome {
     let program = match parser::parse(source) {
         Ok(program) => program,
         Err(e) => return Outcome::Failed(e),
@@ -86,10 +108,29 @@ fn run<B: interp::Body>(source: &str, stop: &CancellationToken, body: &B) -> Out
         .enable_time()
         .build()
         .expect("a runtime can always be created");
-    runtime.block_on(async {
+    let problems = || {
+        if let Some(problem) = variables.take_problem() {
+            body.log(problem);
+        }
+    };
+    let watch_problems = async {
+        loop {
+            problems();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    };
+    let outcome = runtime.block_on(async {
         tokio::select! {
             () = stop.cancelled() => Outcome::Stopped,
-            () = interp::run(&program, body) => Outcome::Finished,
+            () = watch_problems => unreachable!("it never ends"),
+            () = interp::run(&program, body, variables) => Outcome::Finished,
         }
-    })
+    });
+    problems();
+    outcome
+}
+
+#[cfg(test)]
+pub(crate) fn number(n: f64) -> value::Value {
+    value::Value::Number(n)
 }

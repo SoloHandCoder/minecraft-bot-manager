@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 
 #[derive(Default)]
@@ -150,7 +152,7 @@ fn after(source: &str, events: Vec<GameEvent>) -> Vec<String> {
 
 #[test]
 fn blocks_can_be_placed_and_used() {
-    let bread = "Pick { name: \"bread\", slot: None }";
+    let bread = "Chosen { name: \"bread\", slot: None }";
     for (line, expected) in [
         (
             "place bread at 1, 2, 3",
@@ -189,7 +191,7 @@ fn blocks_can_be_placed_and_used() {
         assert_eq!(does(line), expected, "{line}");
     }
     let used = does("use bone meal on nearest oak log");
-    assert!(used.starts_with("UseItem { item: Some(Pick { name: \"bone_meal\""));
+    assert!(used.starts_with("UseItem { item: Some(Chosen { name: \"bone_meal\""));
     assert_eq!(does("right-click nearest oak log with bone meal"), used);
     assert_eq!(does("use nearest oak log"), "use oak log");
     assert_eq!(does("use held item"), "use held");
@@ -248,15 +250,15 @@ fn items_are_worn_and_moved() {
     for (line, expected) in [
         (
             "wear diamond chestplate",
-            "Wear(Pick { name: \"diamond_chestplate\", slot: None })",
+            "Wear(Chosen { name: \"diamond_chestplate\", slot: None })",
         ),
         (
             "equip iron helmet",
-            "Wear(Pick { name: \"iron_helmet\", slot: None })",
+            "Wear(Chosen { name: \"iron_helmet\", slot: None })",
         ),
         (
             "equip iron sword",
-            "Hold(Pick { name: \"iron_sword\", slot: None })",
+            "Hold(Chosen { name: \"iron_sword\", slot: None })",
         ),
         ("wear best armour", "WearBest"),
         ("equip best armor", "WearBest"),
@@ -278,11 +280,11 @@ fn items_are_worn_and_moved() {
         ),
         (
             "hold shield in off hand",
-            "HoldOffHand(Pick { name: \"shield\", slot: None })",
+            "HoldOffHand(Chosen { name: \"shield\", slot: None })",
         ),
         (
             "hold best weapon",
-            "Hold(Pick { name: \"diamond_pickaxe\", slot: Some(1) })",
+            "Hold(Chosen { name: \"diamond_pickaxe\", slot: Some(1) })",
         ),
         ("hold bread", "hold bread"),
         ("hold any sword", "hold #sword"),
@@ -410,7 +412,7 @@ fn mobs_are_tended_and_fought() {
         ("milk nearest cow", "\"bucket\""),
         (
             "tame nearest cow with bread",
-            "Tame { item: Some(Pick { name: \"bread\"",
+            "Tame { item: Some(Chosen { name: \"bread\"",
         ),
         ("ride nearest cow", "Ride("),
         ("shoot at nearest zombie", "Shoot("),
@@ -448,7 +450,7 @@ fn things_are_made() {
         ),
         (
             "rename iron sword to \"Sting\"",
-            "Rename { item: Pick { name: \"iron_sword\", slot: None }, name: \"Sting\", at: None }",
+            "Rename { item: Chosen { name: \"iron_sword\", slot: None }, name: \"Sting\", at: None }",
         ),
     ] {
         assert_eq!(does(line), expected, "{line}");

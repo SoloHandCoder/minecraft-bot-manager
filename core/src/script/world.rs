@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     str::FromStr,
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -32,8 +33,9 @@ use tokio::{
 
 use super::{
     Print, groups,
-    interp::{Body, Did, GameEvent, Pick, Walk, Wanted},
+    interp::{Body, Chosen, Did, GameEvent, Walk, Wanted},
     names,
+    near::{BlockSearch, FoundBlock},
     value::{Entity, Trade, Value},
 };
 use crate::{
@@ -44,6 +46,8 @@ use crate::{
 #[path = "world_act.rs"]
 mod world_act;
 pub(super) use world_act::{find, own_gear, slots};
+#[path = "world_near.rs"]
+mod world_near;
 
 const TICK: Duration = Duration::from_millis(50);
 /// How close to get to a block to use it. The game allows 4.5, but from there a
@@ -56,6 +60,8 @@ const WALK_LIMIT: Duration = Duration::from_secs(120);
 const CHAT_LIMIT: usize = 256;
 
 pub struct BotBody {
+    /// Tells the scripts of a bot apart.
+    id: u64,
     session: Session,
     print: Print,
     events: Mutex<broadcast::Receiver<GameEvent>>,
@@ -124,7 +130,9 @@ pub(super) fn describe(client: &Client, entity: EcsEntity) -> Option<Entity> {
 
 impl BotBody {
     pub fn new(session: Session, print: Print) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             events: Mutex::new(session.events.subscribe()),
             session,
             print,
@@ -564,7 +572,7 @@ impl Body for BotBody {
     }
 
     async fn hold(&self, item: &str) -> Did {
-        self.take_in_hand(&Pick::of(item)).await
+        self.take_in_hand(&Chosen::of(item)).await
     }
 
     async fn use_held(&self, time: Duration) -> Did {
@@ -743,6 +751,18 @@ impl Body for BotBody {
             return Err("the bot can't pay for it, or has no room".into());
         }
         Ok(done as i32 * each)
+    }
+
+    fn search_blocks(&self, search: &BlockSearch) -> Did<Vec<FoundBlock>> {
+        world_near::search(self.client(), search)
+    }
+
+    fn sees(&self, target: &Value) -> bool {
+        self.sees_now(target).unwrap_or(false)
+    }
+
+    fn looks_at(&self, id: i32, target: Option<&Value>) -> bool {
+        self.looks_at_now(id, target).unwrap_or(false)
     }
 }
 

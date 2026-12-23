@@ -39,7 +39,7 @@ use super::{
     super::{
         act_ast::{ActEvent, ActProp, Gear, Spot, State},
         groups,
-        interp::{ActBody, Deed, Happening, Pick},
+        interp::{ActBody, Chosen, Deed, Happening},
         item::{Stack, bonus},
         watch::block_values,
     },
@@ -346,7 +346,7 @@ impl BotBody {
     }
 
     /// The slot with a wanted item: the held one if it is, then the hotbar.
-    fn slot_of(&self, pick: &Pick) -> Did<usize> {
+    fn slot_of(&self, pick: &Chosen) -> Did<usize> {
         let fits = |item: &ItemStack| {
             item.is_present() && groups::fits(&short(&item.kind().to_string()), &pick.name)
         };
@@ -381,7 +381,7 @@ impl BotBody {
             .ok_or_else(|| "the bot's inventory isn't there".into())
     }
 
-    pub(super) async fn take_in_hand(&self, pick: &Pick) -> Did {
+    pub(super) async fn take_in_hand(&self, pick: &Chosen) -> Did {
         let slot = self.slot_of(pick)?;
         let client = self.client();
         if slot < 9 {
@@ -455,7 +455,7 @@ impl BotBody {
         });
     }
 
-    async fn use_item(&self, item: Option<&Pick>, target: &Value) -> Did {
+    async fn use_item(&self, item: Option<&Chosen>, target: &Value) -> Did {
         if let Value::Entity(e) = target {
             self.come_close(e).await?;
             if let Some(item) = item {
@@ -519,7 +519,7 @@ impl BotBody {
         }
     }
 
-    async fn place(&self, item: &Pick, spot: Spot, at: [i32; 3]) -> Did {
+    async fn place(&self, item: &Chosen, spot: Spot, at: [i32; 3]) -> Did {
         let client = self.client();
         self.slot_of(item)?;
         let given = block(at);
@@ -654,7 +654,7 @@ impl BotBody {
         }
     }
 
-    async fn wear(&self, pick: &Pick) -> Did {
+    async fn wear(&self, pick: &Chosen) -> Did {
         let items = self.items();
         // The best of a group.
         let slot = if pick.slot.is_none() && pick.name.starts_with('#') {
@@ -814,7 +814,7 @@ impl BotBody {
         }
     }
 
-    async fn tame(&self, item: Option<&Pick>, target: &Entity) -> Did {
+    async fn tame(&self, item: Option<&Chosen>, target: &Entity) -> Did {
         let id = Some(target.id);
         let tame = || self.is(id, State::Tamed);
         if tame() {
@@ -830,7 +830,7 @@ impl BotBody {
             }
             _ => None,
         };
-        let item = item.cloned().or_else(|| usual.map(Pick::of));
+        let item = item.cloned().or_else(|| usual.map(Chosen::of));
         let deadline = Instant::now() + Duration::from_secs(90);
         while !tame() {
             if Instant::now() > deadline {
@@ -891,7 +891,7 @@ impl BotBody {
         });
     }
 
-    async fn hold_off_hand(&self, pick: &Pick) -> Did {
+    async fn hold_off_hand(&self, pick: &Chosen) -> Did {
         let there = own_gear(self.client(), Gear::OffHand);
         if pick.slot.is_none() && there.is_some_and(|s| groups::fits(&s.name, &pick.name)) {
             return Ok(());
@@ -1066,7 +1066,7 @@ impl BotBody {
 
     /// Moves some of an item into a slot of the open screen.
     async fn load(&self, name: &str, count: i32, to: &SlotRef) -> Did<i32> {
-        let slot = self.slot_of(&Pick::of(name))?;
+        let slot = self.slot_of(&Chosen::of(name))?;
         let from = self.own_slot(slot)?;
         let there = from.item().map_err(text)?.count();
         let before = self.count_of(name);
@@ -1096,7 +1096,7 @@ impl BotBody {
             return Err(lacks(name));
         }
         let count = count.unwrap_or(have).min(have);
-        let kinds = smelters(self.items()[self.slot_of(&Pick::of(name))?].kind());
+        let kinds = smelters(self.items()[self.slot_of(&Chosen::of(name))?].kind());
         if kinds.is_empty() {
             return Err(format!("{} can't be smelted", say(name)));
         }
@@ -1192,7 +1192,7 @@ impl BotBody {
         result
     }
 
-    async fn rename(&self, item: &Pick, name: &str, at: Option<[i32; 3]>) -> Did {
+    async fn rename(&self, item: &Chosen, name: &str, at: Option<[i32; 3]>) -> Did {
         if name.chars().count() > 50 {
             return Err("names can be up to 50 characters".into());
         }
@@ -1236,7 +1236,7 @@ impl BotBody {
         if self.count_of("#arrows") == 0 {
             return Err("the bot has no arrows".into());
         }
-        self.take_in_hand(&Pick::of("bow")).await?;
+        self.take_in_hand(&Chosen::of("bow")).await?;
         let value = Value::Entity(Box::new(target.clone()));
         let walk = Walk {
             range: Some(BOW_RANGE - 5.0),
@@ -1271,7 +1271,7 @@ impl BotBody {
     }
 
     async fn shield(&self, time: Duration) -> Did {
-        self.hold_off_hand(&Pick::of("shield")).await?;
+        self.hold_off_hand(&Chosen::of("shield")).await?;
         let _using = Using(self.client());
         self.use_in_air(InteractionHand::OffHand);
         sleep(time).await;
@@ -1288,7 +1288,7 @@ fn swap(a: &SlotRef, b: &SlotRef) {
 
 impl ActBody for BotBody {
     fn listen(&self, events: u64) {
-        self.session.watch.want(events);
+        self.session.watch.want(self.id, events);
     }
 
     fn tell(&self, happening: Happening) {
@@ -1643,7 +1643,7 @@ impl ActBody for BotBody {
 
 impl Drop for BotBody {
     fn drop(&mut self) {
-        self.session.watch.want(0);
+        self.session.watch.want(self.id, 0);
     }
 }
 

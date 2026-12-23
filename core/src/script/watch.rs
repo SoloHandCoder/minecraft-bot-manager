@@ -51,7 +51,10 @@ const TICKS_PER_DAY: u64 = 24000;
 /// What scripts can ask about the world around the bot.
 #[derive(Default)]
 pub struct Watch {
+    /// What all running scripts together wait for.
     wanted: AtomicU64,
+    /// The same for each script.
+    scripts: Mutex<HashMap<u64, u64>>,
     seen: Mutex<Seen>,
 }
 
@@ -74,8 +77,16 @@ fn remember<K: std::hash::Hash + Eq, V>(map: &mut HashMap<K, V>, key: K, value: 
 }
 
 impl Watch {
-    pub fn want(&self, events: u64) {
-        self.wanted.store(events, Ordering::Relaxed);
+    /// Says which events a script waits for, or none once it has ended.
+    pub fn want(&self, script: u64, events: u64) {
+        let mut scripts = self.scripts.lock();
+        if events == 0 {
+            scripts.remove(&script);
+        } else {
+            scripts.insert(script, events);
+        }
+        let all = scripts.values().fold(0, |all, events| all | events);
+        self.wanted.store(all, Ordering::Relaxed);
     }
 
     pub fn wants(&self, event: ActEvent) -> bool {

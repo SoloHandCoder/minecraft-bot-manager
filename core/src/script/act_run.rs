@@ -1,5 +1,7 @@
 //! Runs the lines about using, fighting, crafting and events.
 
+use std::collections::HashMap;
+
 use tokio::time::Instant;
 
 use super::*;
@@ -41,12 +43,12 @@ fn is_kind(name: &str, wanted: &str) -> bool {
 
 /// An item to use: any of a kind, or the one in a slot.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Pick {
+pub struct Chosen {
     pub name: String,
     pub slot: Option<usize>,
 }
 
-impl Pick {
+impl Chosen {
     pub fn new(value: &Value) -> Did<Self> {
         Ok(Self {
             name: item_name(value)?,
@@ -69,16 +71,16 @@ impl Pick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Deed {
     Place {
-        item: Pick,
+        item: Chosen,
         spot: Spot,
         pos: [i32; 3],
     },
     UseItem {
-        item: Option<Pick>,
+        item: Option<Chosen>,
         target: Value,
     },
     Tame {
-        item: Option<Pick>,
+        item: Option<Chosen>,
         target: Entity,
     },
     Ride(Entity),
@@ -90,12 +92,12 @@ pub enum Deed {
         pos: [i32; 3],
         on: Option<bool>,
     },
-    Wear(Pick),
+    Wear(Chosen),
     WearBest,
     TakeOff(Option<String>),
     SwapHands,
-    Hold(Pick),
-    HoldOffHand(Pick),
+    Hold(Chosen),
+    HoldOffHand(Chosen),
     SelectSlot(usize),
     MoveSlot(usize, usize),
     DropSlot(usize),
@@ -117,7 +119,7 @@ pub enum Deed {
         fuel: Option<String>,
     },
     Rename {
-        item: Pick,
+        item: Chosen,
         name: String,
         at: Option<[i32; 3]>,
     },
@@ -293,8 +295,8 @@ impl<'p, B: Body> Run<'p, B> {
         });
     }
 
-    async fn pick(&self, expr: &Expr, frame: &Frame) -> Did<Pick> {
-        Pick::new(&self.eval(expr, frame).await?)
+    async fn chosen(&self, expr: &Expr, frame: &Frame) -> Did<Chosen> {
+        Chosen::new(&self.eval(expr, frame).await?)
     }
 
     async fn pos(&self, expr: &Expr, frame: &Frame) -> Did<[i32; 3]> {
@@ -336,13 +338,13 @@ impl<'p, B: Body> Run<'p, B> {
         let body = self.body;
         let deed = match effect {
             A::Place { item, spot, target } => Deed::Place {
-                item: self.pick(item, frame).await?,
+                item: self.chosen(item, frame).await?,
                 spot: *spot,
                 pos: self.pos(target, frame).await?,
             },
             A::UseItem { item, target } => {
                 let item = match item {
-                    Some(item) => Some(self.pick(item, frame).await?),
+                    Some(item) => Some(self.chosen(item, frame).await?),
                     None => None,
                 };
                 let target = self.target(target, frame).await?;
@@ -356,7 +358,7 @@ impl<'p, B: Body> Run<'p, B> {
                 other => Deed::LeftClick(block_pos(&other)?),
             },
             A::Plant { item, target } => {
-                let item = self.pick(item, frame).await?;
+                let item = self.chosen(item, frame).await?;
                 let pos = self.pos(target, frame).await?;
                 let free = body
                     .block_at(pos)
@@ -370,7 +372,7 @@ impl<'p, B: Body> Run<'p, B> {
             A::Fill { from, to, item } => {
                 let from = self.pos(from, frame).await?;
                 let to = self.pos(to, frame).await?;
-                let item = self.pick(item, frame).await?;
+                let item = self.chosen(item, frame).await?;
                 return self.fill(from, to, &item).await;
             }
             A::Sleep(bed) => Deed::Sleep(self.optional_pos(bed, frame).await?),
@@ -399,13 +401,13 @@ impl<'p, B: Body> Run<'p, B> {
                     return Err("found nothing to wear".into());
                 }
                 for item in items {
-                    body.perform(Deed::Wear(Pick::new(&item)?)).await?;
+                    body.perform(Deed::Wear(Chosen::new(&item)?)).await?;
                 }
                 return Ok(());
             }
             A::WearBest => Deed::WearBest,
             A::Equip(item) => {
-                let item = self.pick(item, frame).await?;
+                let item = self.chosen(item, frame).await?;
                 if groups::fits(&item.name, "#armour") || item.name == "elytra" {
                     Deed::Wear(item)
                 } else {
@@ -413,11 +415,11 @@ impl<'p, B: Body> Run<'p, B> {
                 }
             }
             A::TakeOff(item) => Deed::TakeOff(match item {
-                Some(item) => Some(self.pick(item, frame).await?.name),
+                Some(item) => Some(self.chosen(item, frame).await?.name),
                 None => None,
             }),
             A::SwapHands => Deed::SwapHands,
-            A::HoldOffHand(item) => Deed::HoldOffHand(self.pick(item, frame).await?),
+            A::HoldOffHand(item) => Deed::HoldOffHand(self.chosen(item, frame).await?),
             A::SelectSlot(slot) => {
                 let slot = own_slot(self.number(slot, frame).await?)?;
                 if slot > 8 {
@@ -454,13 +456,13 @@ impl<'p, B: Body> Run<'p, B> {
                     count,
                     at: self.optional_pos(at, frame).await?,
                     fuel: match fuel {
-                        Some(fuel) => Some(self.pick(fuel, frame).await?.name),
+                        Some(fuel) => Some(self.chosen(fuel, frame).await?.name),
                         None => None,
                     },
                 }
             }
             A::Rename { item, name, at } => Deed::Rename {
-                item: self.pick(item, frame).await?,
+                item: self.chosen(item, frame).await?,
                 name: self.eval(name, frame).await?.to_string(),
                 at: self.optional_pos(at, frame).await?,
             },
@@ -488,24 +490,24 @@ impl<'p, B: Body> Run<'p, B> {
         for target in targets {
             let deed = match item {
                 TendItem::Fixed(name) => Deed::UseItem {
-                    item: Some(Pick::of(*name)),
+                    item: Some(Chosen::of(*name)),
                     target: Value::Entity(Box::new(target)),
                 },
                 TendItem::Given(item) => Deed::UseItem {
-                    item: Some(self.pick(item, frame).await?),
+                    item: Some(self.chosen(item, frame).await?),
                     target: Value::Entity(Box::new(target)),
                 },
                 TendItem::Food => {
                     let food = groups::find(&format!("any_{}_food", target.kind))
                         .ok_or_else(|| format!("a {} can't be fed", words(&target.kind)))?;
                     Deed::UseItem {
-                        item: Some(Pick::of(food)),
+                        item: Some(Chosen::of(food)),
                         target: Value::Entity(Box::new(target)),
                     }
                 }
                 TendItem::Taming(item) => Deed::Tame {
                     item: match item {
-                        Some(item) => Some(self.pick(item, frame).await?),
+                        Some(item) => Some(self.chosen(item, frame).await?),
                         None => None,
                     },
                     target,
@@ -570,7 +572,7 @@ impl<'p, B: Body> Run<'p, B> {
                     self.collect(4.0).await?;
                 }
                 let deed = Deed::Place {
-                    item: Pick::of(seed),
+                    item: Chosen::of(seed),
                     spot: Spot::At,
                     pos,
                 };
@@ -583,7 +585,7 @@ impl<'p, B: Body> Run<'p, B> {
         Ok(())
     }
 
-    async fn fill(&self, a: [i32; 3], b: [i32; 3], item: &Pick) -> Did {
+    async fn fill(&self, a: [i32; 3], b: [i32; 3], item: &Chosen) -> Did {
         let low: [i32; 3] = std::array::from_fn(|i| a[i].min(b[i]));
         let high: [i32; 3] = std::array::from_fn(|i| a[i].max(b[i]));
         let size: i64 = (0..3)
@@ -613,7 +615,7 @@ impl<'p, B: Body> Run<'p, B> {
                     return Err(format!("the bot ran out of {}", words(&item.name)));
                 }
                 let deed = Deed::Place {
-                    item: Pick::of(&item.name),
+                    item: Chosen::of(&item.name),
                     spot: Spot::At,
                     pos,
                 };

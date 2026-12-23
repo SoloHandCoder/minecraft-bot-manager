@@ -1,55 +1,33 @@
+<div class="home">
 <section class="hero">
-  <div class="say">
-    <h1>Tell your Minecraft bots what to do in plain English</h1>
-    <p>A free desktop app that runs several bots at once. Send them to your server, watch what they do, and give them jobs like mining, guarding or trading with villagers.</p>
-    <p class="buttons"><a class="button primary" href="download.html">Download the app</a><a class="button" href="getting-started.html">Getting started</a></p>
-    <p class="small">For Windows, macOS and Linux. Works with Minecraft Java Edition 26.4.1 servers.</p>
+  <div>
+    <h1>Script your Minecraft bots in plain English</h1>
+    <p>Run several bots from one desktop app. Send them to your server, watch what they do, and write scripts that read like sentences.</p>
+    <p class="buttons"><a class="button primary" href="download.html">Download</a><a class="button" href="documentation.html">Read the documentation</a></p>
+    <p class="small">Free, for Windows, macOS and Linux.</p>
   </div>
-  <div class="panel">
+  <div class="demo">
     <sk>
 on chat:
-	if message contains "need wood":
-		say "On it, %player%!"
+	if event-message contains "need wood":
+		say "On it, %event-player%!"
 		loop 3 times:
 			mine nearest oak log
 		collect items within 8 blocks
-		go to player
+		go to event-player
 		drop all oak logs
     </sk>
-    <div class="chat">
-      <p>&lt;Steve&gt; i need wood</p>
-      <p>&lt;Miner&gt; On it, Steve!</p>
-    </div>
+    <div>&lt;Steve&gt; i need wood<br>&lt;Miner&gt; On it, Steve!</div>
   </div>
+</section>
+<section>
+  <h2>TOTAL things you can write in a script</h2>
+  <p>Each one is in the documentation, with examples to copy.</p>
+  COUNTS
 </section>
 <section class="shot">
   <h2>All your bots in one window</h2>
-  <p>See each bot's health, food, position, inventory and chat. Tick a few to connect them, or run a script on them, together. If one loses its connection, it can join again by itself.</p>
-  <img src="app.png" width="1180" height="780" alt="The app with three bots in a list. The selected bot shows its health, inventory, chat and running script.">
+  <p>See each bot's health, inventory, position and chat. Tick a few to connect them, or run a script on them, together.</p>
+  <img src="app.png" width="1180" height="780" alt="The console in the app, with buttons to start and stop bots and scripts, the chat and activity of five bots, and a line to type commands in.">
 </section>
-<section class="jobs">
-  <h2>Give them a job</h2>
-  <div>
-    <h3>Trade with villagers</h3>
-    <sk>
-sell all wheat to nearest farmer
-buy 5 bookshelves from nearest librarian for at most 10 emeralds
-    </sk>
-  </div>
-  <div>
-    <h3>Find things</h3>
-    <sk>
-set {_ore} to nearest diamond ore within 50 blocks
-if {_ore} is set:
-	mine {_ore}
-    </sk>
-  </div>
-  <div>
-    <h3>Keep watch</h3>
-    <sk>
-every 5 ticks:
-	attack nearest zombie within 10 blocks
-    </sk>
-  </div>
-  <p><a href="scripting.html">See everything a script can do</a></p>
-</section>
+</div>

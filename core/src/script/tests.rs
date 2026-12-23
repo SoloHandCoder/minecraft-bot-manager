@@ -8,7 +8,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::script::{Outcome, run};
+use crate::script::{Outcome, near::BlockKinds, run};
 
 #[path = "act_tests.rs"]
 mod act_tests;
@@ -122,7 +122,7 @@ impl Body for Fake {
             .into_iter()
             .filter(|e| e.pos[0] <= range)
             .filter(|e| match wanted {
-                Wanted::Any => true,
+                Wanted::Any => e.kind != "item",
                 Wanted::Kind(kind) => e.kind == kind,
                 Wanted::Monster => e.kind == "zombie",
                 Wanted::Villager(None) => e.kind == "villager",
@@ -219,10 +219,57 @@ impl Body for Fake {
         self.did(format!("trade {job} {item} {buying} {count} {max_price:?}"))?;
         Ok(count)
     }
+    fn search_blocks(&self, search: &BlockSearch) -> Did<Vec<FoundBlock>> {
+        let from = search.from.map(|n| n.floor() as i32);
+        let reach = search.range.min(40.0) as i32 + 1;
+        let mut found = Vec::new();
+        for (x, y, z) in (from[1] - 9..=from[1] + 9)
+            .flat_map(|y| (-reach..=reach).map(move |x| (x, y)))
+            .flat_map(|(x, y)| (-reach..=reach).map(move |z| (x, y, z)))
+        {
+            let pos = [from[0] + x, y, from[2] + z];
+            let name = match pos {
+                [4 | 8 | 30, 64, 0] => "oak_log",
+                [9, 64, 0] => "birch_log",
+                [2, 64, 0] => "chest",
+                [0, 63, 0] => "coal_ore",
+                [0, 60, 0] => "deepslate_diamond_ore",
+                [_, ..64, _] => "stone",
+                _ => "air",
+            };
+            let center = pos.map(|n| f64::from(n) + 0.5);
+            let near = search.shape.measure(search.from, center);
+            let y = f64::from(y);
+            let wanted = |kind: &&BlockKinds| match kind {
+                BlockKinds::Any => true,
+                BlockKinds::NotAir | BlockKinds::Solid => name != "air",
+                BlockKinds::Named(names) => names.iter().any(|n| n == name),
+                BlockKinds::Spot => y == 64.0,
+                BlockKinds::Ripe(_) | BlockKinds::Source(_) => false,
+            };
+            if near.is_some_and(|d| d <= search.range)
+                && (search.heights.0..=search.heights.1).contains(&y)
+                && (!search.exposed || y >= 63.0)
+                && (!search.surface || y >= 63.0)
+                && search.kinds.iter().any(wanted)
+            {
+                found.push((near.unwrap(), FoundBlock { pos, name }));
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.truncate(search.limit);
+        Ok(found.into_iter().map(|(_, b)| b).collect())
+    }
+    fn sees(&self, target: &Value) -> bool {
+        target.place().is_some_and(|p| p[0] < 8.0 && p[1] >= 63.0)
+    }
+    fn looks_at(&self, id: i32, target: Option<&Value>) -> bool {
+        id == 1 && target.is_none()
+    }
 }
 
 fn play_with(source: &str, fake: &Fake) -> Vec<String> {
-    let outcome = run(source, &CancellationToken::new(), fake);
+    let outcome = run(source, &CancellationToken::new(), fake, &Default::default());
     assert_eq!(outcome, Outcome::Finished, "{source}");
     fake.log.borrow().clone()
 }
@@ -250,7 +297,7 @@ fn values_read_like_english() {
         ("2 ^ 3 ^ 2", "512"),
         ("10 / 4", "2.5"),
         ("\"a\" + 1", "a1"),
-        ("90 seconds", "1.5 minutes"),
+        ("90 seconds", "1 minute and 30 seconds"),
         ("bot's name", "Miner"),
         ("bot's world", "overworld"),
         ("bot's position", "0.5, 64, 0.5"),
@@ -593,7 +640,7 @@ fn stubborn_scripts_can_be_stopped() {
         // The same stack a real script gets.
         let outcome = thread::Builder::new()
             .stack_size(crate::script::STACK)
-            .spawn(move || run(source, &stop, &Fake::default()))
+            .spawn(move || run(source, &stop, &Fake::default(), &Default::default()))
             .unwrap()
             .join()
             .unwrap();
@@ -607,3 +654,330 @@ fn runaway_text_and_lists_are_refused() {
     let log = play("set {x} to \"aaaaaaaaaa\"\nloop 40 times:\n\tset {x} to \"%{x}%%{x}%\"");
     assert_eq!(log, ["Line 3: this text has become too long"]);
 }
+
+#[test]
+fn things_around_a_place_are_found() {
+    for (expr, expected) in [
+        ("all players in radius 10 of bot", "Steve"),
+        ("players within 10 blocks of bot", "Steve"),
+        (
+            "entities in radius 10",
+            "Steve, zombie and librarian villager",
+        ),
+        (
+            "mobs in radius 30 of bot",
+            "zombie, librarian villager and cow",
+        ),
+        ("animals in a radius of 30 blocks around bot", "cow"),
+        ("monsters within 3 blocks of nearest cow", "<none>"),
+        ("monsters within 16 blocks of nearest cow", "zombie"),
+        ("all zombies and cows in radius 50 of bot", "zombie and cow"),
+        (
+            "cows, zombies and players in radius 50 of bot",
+            "Steve, zombie and cow",
+        ),
+        ("nearby zombies", "zombie"),
+        ("cows nearby", "<none>"),
+        ("dropped items in radius 10 of bot", "2 diamond"),
+        ("dropped diamonds near bot", "2 diamond"),
+        ("nearest zombie to nearest cow", "zombie"),
+        ("nearest entity to nearest cow", "librarian villager"),
+        ("nearest 2 entities", "Steve and zombie"),
+        ("2 nearest mobs", "zombie and librarian villager"),
+        ("the 2nd nearest entity", "zombie"),
+        ("third nearest entity to bot", "librarian villager"),
+        ("furthest entity", "cow"),
+        ("nearest log to nearest log", "oak log"),
+        ("distance to nearest log to nearest oak log", "8.02"),
+        ("nearest cow or zombie", "zombie"),
+        ("nearest player except \"Steve\"", "<none>"),
+        (
+            "nearest entity except \"Steve\" and zombies",
+            "librarian villager",
+        ),
+        ("nearest entity that isn't a player", "zombie"),
+        (
+            "all entities whose name contains \"e\"",
+            "Steve, zombie and librarian villager",
+        ),
+        ("visible entities", "Steve and zombie"),
+        ("entities bot can see", "Steve and zombie"),
+        ("players looking at bot", "Steve"),
+        ("strongest mob in radius 50 of bot", "zombie"),
+        ("names of all players in radius 50 of bot", "Steve"),
+        (
+            "locations of all visible players in radius 50 of bot",
+            "3, 64, 0",
+        ),
+        (
+            "location of all mobs in radius 10",
+            "5, 64, 0 and 10, 64, 0",
+        ),
+        ("health of all mobs in radius 10", "10 and 10"),
+        ("distances to all cows", "19.51"),
+        ("distances of all zombies from nearest cow", "15"),
+        ("all oak logs in radius 10 of bot", "oak log and oak log"),
+        ("logs in radius 10 of bot", "oak log, oak log and birch log"),
+        ("amount of logs in radius 10 of bot", "3"),
+        ("number of players within 10 blocks of bot", "1"),
+        ("size of nearest 3 entities", "3"),
+        ("nearest ore", "coal ore"),
+        ("nearest any diamond ore", "deepslate diamond ore"),
+        ("exposed ores in radius 9", "coal ore"),
+        ("ores in radius 9 at y 60", "deepslate diamond ore"),
+        (
+            "ores in radius 9 between y 55 and 62",
+            "deepslate diamond ore",
+        ),
+        ("ores in radius 9 above y 60", "coal ore"),
+        ("nearest log to nearest chest", "oak log"),
+        ("amount of blocks in a cube of 1 around bot", "27"),
+        ("amount of solid blocks in cube radius 1 of bot", "9"),
+        ("amount of blocks in horizontal radius 1 of bot", "5"),
+        (
+            "amount of blocks in cylinder radius 1 of bot between y 60 and 61",
+            "10",
+        ),
+        (
+            "amount of blocks in radius 1 of bot where [block input is air]",
+            "1",
+        ),
+        (
+            "amount of blocks in radius 1 of bot where [block is not air]",
+            "1",
+        ),
+        ("nearest free spot", "0.5, 64, 0.5"),
+        ("amount of blocks connected to block below bot", "1024"),
+        ("vein of nearest air", "<none>"),
+        ("(3, 1 and 2) where [input is more than 1]", "3 and 2"),
+        ("(3, 5 and 2) where [input index is 2]", "5"),
+        (
+            "all entities sorted by name",
+            "cow, librarian villager, Steve and zombie",
+        ),
+        (
+            "all entities sorted by distance from highest to lowest",
+            "cow, librarian villager, zombie and Steve",
+        ),
+        (
+            "all mobs sorted by distance to nearest cow",
+            "cow, librarian villager and zombie",
+        ),
+        (
+            "nearest entity in radius 50 of bot where [distance to input > 4]",
+            "zombie",
+        ),
+        ("round(distance from nearest zombie to nearest cow)", "15"),
+    ] {
+        assert_eq!(show(expr), expected, "{expr}");
+    }
+}
+
+#[test]
+fn conditions_about_what_is_around() {
+    for (cond, expected) in [
+        ("any player is in radius 10 of bot", true),
+        ("any cow is within 10 blocks of bot", false),
+        ("any player in radius 10 of bot", true),
+        ("no cow is in radius 10 of bot", true),
+        ("every mob is in radius 50 of bot", true),
+        ("every mob is in radius 9 of bot", false),
+        ("any of all mobs is a zombie", true),
+        ("amount of zombies in radius 10 of bot is at least 1", true),
+        ("radius 10 of bot contains a player", true),
+        ("the radius 10 around bot doesn't contain a cow", true),
+        ("players in radius 2 of bot exist", false),
+        ("there is a zombie in radius 10 of bot", true),
+        ("there are no cows nearby", true),
+        ("there isn't a zombie nearby", false),
+        ("there are at least 2 mobs in radius 10", true),
+        ("nearest zombie is visible", true),
+        ("nearest cow is not visible to bot", true),
+        ("nearest player is looking at bot", true),
+        ("nearest zombie is looking at bot", false),
+        ("nearest zombie is a monster", true),
+        ("nearest player is an animal or a monster", false),
+        ("nearest oak log is a log", true),
+        ("nearest zombie is nearby", true),
+        ("nearest cow is near bot", false),
+        ("nearest cow is in a 25 block radius of bot", true),
+        ("nearest cow or zombie is within 6 blocks", true),
+        ("entities in radius 9 contains \"Steve\"", true),
+    ] {
+        assert_eq!(check(cond), expected, "{cond}");
+    }
+}
+
+#[test]
+fn loops_over_what_is_around() {
+    let log = play(
+        "loop all players in radius 10 of bot:
+    print \"%loop-player% %loop-entity% %loop-value% %loop-index%\"
+loop logs in radius 10 of bot:
+    print \"%loop-block% %loop-block's x%\"
+loop nearest 2 mobs:
+    print loop-mob
+loop locations of all mobs in radius 9:
+    print loop-location
+loop exposed ores in radius 5:
+    print loop-ore
+set {l::a} to 5
+set {l::b} to 6
+loop {l::*} where [input is 6]:
+    print \"%loop-index% %loop-value%\"
+add nearest cow to {cows::*}
+add all mobs within 9 blocks to {cows::*}
+remove nearest cow from {cows::*}
+print {cows::*}
+print amount of {l::*} where [input > 5]
+loop {cows::*} except zombie:
+    print \"never\"
+mine nearest coal ore or oak log",
+    );
+    assert_eq!(
+        log,
+        [
+            "Steve Steve Steve 1",
+            "oak log 4",
+            "oak log 8",
+            "birch log 9",
+            "zombie",
+            "librarian villager",
+            "5, 64, 0",
+            "coal ore",
+            "b 6",
+            "zombie",
+            "1",
+            "mine [0, 63, 0]",
+        ]
+    );
+}
+
+#[test]
+fn searches_that_are_too_big_say_so() {
+    for (expr, expected) in [
+        (
+            "blocks in radius 500",
+            "Line 1: blocks can be looked for up to 128 blocks away, not 500",
+        ),
+        (
+            "blocks in radius -1",
+            "Line 1: a radius can't be less than 0",
+        ),
+        (
+            "blocks in radius 40",
+            "Line 1: there are more than 50000 of those. Use a smaller radius",
+        ),
+    ] {
+        assert_eq!(show(expr), expected);
+    }
+}
+
+#[test]
+fn unclear_searches_are_refused() {
+    for (source, expected) in [
+        (
+            "loop players in radius 5 where input is 1:\n\tjump",
+            "write what to keep",
+        ),
+        ("print input", "input only works in"),
+        ("print all players that jump", "expected \"is\""),
+        (
+            "print players in radius 5 where [input is 1",
+            "missing its ]",
+        ),
+        ("print all cows sorted by colour", "can be sorted by"),
+        ("print ripe stones in radius", "this line ends too soon"),
+    ] {
+        let e = crate::script::check_syntax(source).expect_err(source);
+        assert!(e.contains(expected), "{source}: {e}");
+    }
+}
+
+#[test]
+fn searches_can_be_written_in_many_ways() {
+    for expr in [
+        "all of the players in radius 5 around bot",
+        "all the cows within a radius of 5 blocks from bot",
+        "zombies in a 10 block radius around bot",
+        "zombies within 5 meters around bot",
+        "players around bot in radius 5",
+        "players in radius {_r} around {_p}",
+        "ores in sphere 5 of bot",
+        "ores in a cube radius of 5 around bot",
+        "ores in disc 5 of bot",
+        "ores in a circle of 5 around bot",
+        "ores in a cylinder of 5 around bot below y 10",
+        "ores near bot at y 5",
+        "nearest cow relative to {_p} within 5 blocks",
+        "the closest 3 cows",
+        "nearest {_n} cows",
+        "nearest {_kind} to {_p}",
+        "fifth nearest chest to {_p}",
+        "farthest ore in radius 10",
+        "cows that the bot can see",
+        "cows bot can see in radius 10",
+        "ores in radius 10 in view",
+        "nearest exposed or",
+        "nearest ripe carrots",
+        "surface sand in radius 10",
+        "places to stand in radius 3",
+        "lava sources in radius 5",
+        "all red beds, white beds and signs in radius 5",
+        "{_l::*} that match (input is 5)",
+        "{_l::*} other than 5",
+        "blocks in radius 2 of block below bot where [input is dirt or stone]",
+        "players in radius 5 of bot except \"Steve\", \"Alex\" and {_p}",
+        "cows in radius 10 where [amount of players in radius 3 of input is 0]",
+        "names of all players sorted by name in descending order",
+        "distances of {_l::*} from bot",
+        "amount of players",
+        "vein at block below bot",
+        "connected blocks of block below bot",
+        "nearest cow's distance",
+    ] {
+        let source = format!("print {expr}");
+        let result = crate::script::check_syntax(&source);
+        let broken = ["nearest exposed or", "nearest cow's distance"].contains(&expr);
+        assert_eq!(result.is_err(), broken, "{expr}: {result:?}");
+    }
+    for line in [
+        "add nearest cow to {_l::*}",
+        "add nearest cow to {_p} to {_l::*}",
+        "add all cows sorted by distance to {_l::*}",
+        "remove all cows within 5 blocks from {_l::*}",
+        "mine nearest log or stone",
+        "send \"hi\" to nearest player looking at bot",
+        "if nearest cow is within 5 or nearest pig is within 3:\n\tjump",
+        "if nearest cow or pig is within a 5 block radius of {_p}:\n\tjump",
+        "if there are no monsters in radius 5 and any player is nearby:\n\tjump",
+        "if there aren't more than 5 cows nearby:\n\tjump",
+        "if none of {_l::*} are looking at {_p}:\n\tjump",
+        "on chat:\n\tif player is within 5 blocks:\n\t\tjump",
+        "on chat:\n\tloop all cows where [distance between input and player < 5]:\n\t\tjump",
+        "loop all players where [player is not \"Steve\"]:\n\tjump",
+    ] {
+        crate::script::check_syntax(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+    }
+}
+
+#[test]
+fn deep_searches_are_refused_quickly() {
+    let start = Instant::now();
+    for (piece, end) in [
+        ("nearest cow to ", "bot"),
+        ("names of ", "all cows"),
+        ("all cows within 5 of (nearest cow to ", "bot"),
+        ("vein of ", "bot"),
+        ("all cows where [", "true"),
+    ] {
+        for times in [30, 5000] {
+            let line = format!("print {}{end}", piece.repeat(times));
+            let _ = crate::script::check_syntax(&line);
+        }
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[path = "data_tests.rs"]
+mod data;

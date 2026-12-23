@@ -1,0 +1,44 @@
+.scripts { display: grid; grid-template-columns: 236px minmax(0, 1fr); }
+.scripts aside { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 20px 12px; border-right: 1px solid var(--line); }
+.scripts aside > button { margin: 0 8px; }
+.script-list { overflow-y: auto; min-height: 0; padding: 2px; }
+.script-list button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 6px 10px; text-align: left; white-space: normal; overflow-wrap: anywhere; background: none; font-weight: 400; }
+.script-list button:hover { background: var(--card); }
+.script-list [aria-current] { background: var(--raised) !important; font-weight: 600; }
+.script-main { min-width: 0; height: 100%; min-height: 0; padding: 20px 24px 14px; }
+.script-main > .empty { padding: 28px 8px; }
+.script-page { display: flex; flex-direction: column; gap: 14px; height: 100%; }
+.script-options { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+.script-options .sub { margin-top: 5px; user-select: none; }
+.script-options .tick { padding-top: 4px; }
+.script-options .tick .sub { margin: 0; }
+.editor { flex: 1; min-height: 0; }
+.save-state { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; margin-top: -4px; }
+
+.cm-editor { height: 100%; background: var(--deep); border-radius: 6px; overflow: hidden; }
+.cm-editor.cm-focused { outline: 2px solid var(--edge); }
+.cm-editor .cm-scroller { font: 400 14px/1.6 var(--mono); }
+.cm-editor .cm-content { padding: 10px 0; caret-color: var(--text); }
+.cm-editor .cm-cursor { border-left: 2px solid var(--text); }
+.cm-editor .cm-gutters { background: var(--deep); color: #7f8779; border: 0; }
+.cm-editor .cm-activeLine { background: rgb(255 255 255 / 0.035); }
+.cm-editor .cm-activeLineGutter { background: rgb(255 255 255 / 0.035); color: var(--text); }
+.cm-editor .cm-mistake { background: rgb(255 110 90 / 0.17); box-shadow: inset 3px 0 0 var(--red); }
+.cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: #3b5640 !important; }
+.cm-editor .cm-selectionMatch { background: #394034; }
+.cm-editor .cm-matchingBracket { background: #46513f !important; outline: 0; }
+.cm-editor .cm-foldPlaceholder { background: var(--raised); border: 0; color: var(--soft); }
+.cm-editor .cm-tooltip { background: var(--raised); border: 1px solid var(--edge); border-radius: 5px; overflow: hidden; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { max-height: 260px; font: 400 13px/1.5 var(--mono); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; align-items: baseline; gap: 20px; padding: 4px 10px; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { color: var(--text); background: #4a5245; }
+.cm-editor .cm-completionIcon { display: none; }
+.cm-editor .cm-completionDetail { margin-left: auto; font: 400 13.5px/1.5 "Atkinson Hyperlegible Next Variable", sans-serif; color: var(--soft); }
+.cm-editor .cm-panels { color: var(--text); background: var(--card); border-color: var(--line); }
+.cm-editor .cm-panels :is(input:not([type="checkbox"]), button) { width: auto; min-height: 28px; font-size: 14px; background-image: none; }
+
+@media (max-width: 900px) {
+  .scripts { grid-template-columns: 180px minmax(0, 1fr); }
+  .script-main { padding: 16px 16px 10px; }
+  .scripts aside { padding: 16px 8px; }
+}

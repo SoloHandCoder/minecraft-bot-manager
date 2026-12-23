@@ -4,7 +4,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|at|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
+  /^(?:on|at|every|function|command|trigger|usage|aliases|variables|return|options|if|then|else|otherwise|do while|while|for each|loop|times|exit|continue|stop|wait|until|where|input|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|replace|sort|from)\b/i;
 const ACTIONS =
   /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell|place|fill|plant|harvest|sleep|wake|wear|equip|unequip|select|swap|move|toggle|activate|deactivate|turn|switch|press|push|pull|ring|craft|smelt|cook|rename|feed|breed|shear|milk|tame|ride|mount|dismount|kill|shoot|block with|left[- ]click|punch)\b/i;
 
@@ -24,12 +24,12 @@ const skript = StreamLanguage.define({
 });
 
 const colours = HighlightStyle.define([
-  { tag: tags.comment, color: "#5d6659", fontStyle: "italic" },
-  { tag: tags.string, color: "#2a5f27" },
-  { tag: tags.variableName, color: "#8a4b00" },
-  { tag: tags.number, color: "#9c231c" },
-  { tag: tags.propertyName, color: "#274b9f", fontWeight: "700" },
-  { tag: tags.keyword, color: "#6b2a85" },
+  { tag: tags.comment, color: "#8fb786", fontStyle: "italic" },
+  { tag: tags.string, color: "#f0b48c" },
+  { tag: tags.variableName, color: "#f5d67a" },
+  { tag: tags.number, color: "#c3e6a0" },
+  { tag: tags.propertyName, color: "#7db8ff" },
+  { tag: tags.keyword, color: "#d9a5ff" },
 ]);
 
 /** Lines below one that ends in : belong to it. */
@@ -143,6 +143,27 @@ const LINES: [string, string][] = [
   ["kill nearest zombie", "Fight until it is dead"],
   ["shoot nearest skeleton", "Use a bow"],
   ["block with shield for 2 seconds", "Hold up a shield"],
+  ["command /name <text>:", "When a player writes !name"],
+  ["variables:", "What variables are until they are set"],
+  ["if any:", "When one of the lines below is true"],
+  ["if all:", "When all lines below are true"],
+  ["then:", "After if any or if all"],
+  ["else if bot has bread:", "Otherwise, when something is true"],
+  ["do while bot has room:", "At least once"],
+  ["for each {_thing} in {list::*}:", "Once for each thing in a list"],
+  ["loop integers from 1 to 5:", "Count"],
+  ["exit 2 loops", "Leave loops inside each other"],
+  ["set {_list::*} to ", "Remember several things"],
+  ["remove all 1 from {_list::*}", "Take things out of a list"],
+  ["sort {_list::*}", "Put a list in order"],
+  ['replace all "a" in {_text} with "b"', "Change a text"],
+  ["loop players in radius 10 of bot:", "Once for each player around"],
+  ["loop blocks in radius 5 of bot where [block input is not air]:", "Once for each block around"],
+  ["if any player is in radius 10 of bot:", "Only when somebody is close"],
+  ["if there are at least 3 monsters in radius 10 of bot:", "Only when there are that many"],
+  ["mine vein of nearest coal ore", "Break ore that belongs together"],
+  ["mine whole tree at nearest log", "Break all logs of a tree"],
+  ["go to nearest free spot to nearest chest", "Walk to where the bot fits"],
 ];
 
 const VALUES: [string, string][] = [
@@ -182,6 +203,35 @@ const VALUES: [string, string][] = [
   ["event-entity", "The mob or player of the event"],
   ["event-location", "Where it happened"],
   ["attacker", "Who hurt the bot, inside on damage"],
+  ["arg-1", "The first argument, inside a command"],
+  ["argument 1 of ", "A word of a text"],
+  ["words of ", "A text split at spaces"],
+  ["split {_text} at \",\"", "A text as a list"],
+  ["join {_list::*} with \", \"", "A list as one text"],
+  ["parsed as integer", "Read a number out of a text"],
+  ["first element of ", "From a list"],
+  ["last element of ", "From a list"],
+  ["indices of ", "The names in a list"],
+  ["sorted ", "A list in order"],
+  ["shuffled ", "A list in random order"],
+  ["first 3 characters of ", "Part of a text"],
+  ["now", "The date and time"],
+  ["time since ", "How long ago a date was"],
+  ["otherwise ", "If the value before isn't set"],
+  ["players in radius 10 of bot", "Everyone around a place"],
+  ["entities in radius 10 of bot", "Mobs and players around a place"],
+  ["blocks in radius 5 of bot", "Blocks around a place, air too"],
+  ["exposed ores in radius 20 of bot", "Ore that touches air"],
+  ["visible players", "Players the bot has a clear view of"],
+  ["2nd nearest ", "The one after the nearest"],
+  ["furthest ", "The one furthest away"],
+  ["weakest monster in radius 10 of bot", "The one with the least health"],
+  ["ripe crops in radius 10 of bot", "Crops that are fully grown"],
+  ["vein of nearest ", "Ore that belongs together"],
+  ["nearest free spot", "The nearest place the bot fits"],
+  ["locations of all players in radius 50 of bot", "Where each of them is"],
+  ["where [input is ", "Keep only some of a list"],
+  ["sorted by distance", "Or by health, name, height or amount"],
 ];
 
 export function complete(context: CompletionContext): CompletionResult | null {

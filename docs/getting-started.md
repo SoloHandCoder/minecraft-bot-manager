@@ -10,13 +10,14 @@
 
 ## Add a bot
 
-1. If your server needs Microsoft accounts, open **Accounts** and press **Sign in
-   with Microsoft**. You get a code to enter on Microsoft's website.
+1. If your server needs Microsoft accounts, press **Sign in with Microsoft** on the
+   **Bots** page. You get a code to enter on Microsoft's website.
 2. Press **Add bot**, and enter a name and the server's address.
 3. Choose the account, or "Username only" for a server with `online-mode=false`.
-4. Press **Connect**. The bot shows its health, inventory and the chat.
+4. Press **Connect**. The bot's own page shows its health, inventory and the chat.
 
-Tick several bots in the list to connect them, or run a script on them, together.
+The buttons above the list are for all bots. Tick some of them to use the buttons for
+just those.
 
 ## Run a script
 
