@@ -55,14 +55,17 @@ impl Outcome {
 }
 
 /// Reports the first mistake, with its line number.
-pub fn check_syntax(source: &str) -> Result<(), String> {
-    parser::parse(source).map(|_| ())
+///
+/// Others are the names and sources of the scripts whose functions it can use.
+pub fn check_syntax(source: &str, others: &[(String, String)]) -> Result<(), String> {
+    parser::parse(source, others).map(|_| ())
 }
 
 pub fn start(
     session: Session,
     name: &str,
     source: &str,
+    others: &[(String, String)],
     print: Print,
     variables: Arc<Variables>,
     done: impl FnOnce(Outcome) + Send + 'static,
@@ -72,14 +75,14 @@ pub fn start(
         name: name.to_owned(),
         stop: stop.clone(),
     };
-    let source = source.to_owned();
+    let (source, others) = (source.to_owned(), others.to_vec());
     thread::Builder::new()
         .name("script".into())
         .stack_size(STACK)
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let body = world::BotBody::new(session, print);
-                let outcome = run(&source, &stop, &body, &variables);
+                let outcome = run(&source, &others, &stop, &body, &variables);
                 // Don't leave the bot walking or digging.
                 body.finish();
                 outcome
@@ -93,11 +96,12 @@ pub fn start(
 
 fn run<B: interp::Body>(
     source: &str,
+    others: &[(String, String)],
     stop: &CancellationToken,
     body: &B,
     variables: &Arc<Variables>,
 ) -> Outcome {
-    let program = match parser::parse(source) {
+    let program = match parser::parse(source, others) {
         Ok(program) => program,
         Err(e) => return Outcome::Failed(e),
     };

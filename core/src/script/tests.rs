@@ -8,7 +8,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::script::{Outcome, near::BlockKinds, run};
+use crate::script::{Outcome, near::BlockKinds};
 
 /// A small made-up world that writes down what a script does in it.
 #[derive(Default)]
@@ -259,6 +259,11 @@ impl Body for Fake {
     fn looks_at(&self, id: i32, target: Option<&Value>) -> bool {
         id == 1 && target.is_none()
     }
+}
+
+/// Runs a script that uses no others.
+fn run(source: &str, stop: &CancellationToken, fake: &Fake, vars: &Arc<Variables>) -> Outcome {
+    crate::script::run(source, &[], stop, fake, vars)
 }
 
 fn play_with(source: &str, fake: &Fake) -> Vec<String> {
@@ -884,7 +889,7 @@ fn unclear_searches_are_refused() {
         ("print all cows sorted by colour", "can be sorted by"),
         ("print ripe stones in radius", "this line ends too soon"),
     ] {
-        let e = crate::script::check_syntax(source).expect_err(source);
+        let e = crate::script::check_syntax(source, &[]).expect_err(source);
         assert!(e.contains(expected), "{source}: {e}");
     }
 }
@@ -932,7 +937,7 @@ fn searches_can_be_written_in_many_ways() {
         "nearest cow's distance",
     ] {
         let source = format!("print {expr}");
-        let result = crate::script::check_syntax(&source);
+        let result = crate::script::check_syntax(&source, &[]);
         let broken = ["nearest exposed or", "nearest cow's distance"].contains(&expr);
         assert_eq!(result.is_err(), broken, "{expr}: {result:?}");
     }
@@ -952,7 +957,7 @@ fn searches_can_be_written_in_many_ways() {
         "on chat:\n\tloop all cows where [distance between input and player < 5]:\n\t\tjump",
         "loop all players where [player is not \"Steve\"]:\n\tjump",
     ] {
-        crate::script::check_syntax(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+        crate::script::check_syntax(line, &[]).unwrap_or_else(|e| panic!("{line}: {e}"));
     }
 }
 
@@ -968,7 +973,7 @@ fn deep_searches_are_refused_quickly() {
     ] {
         for times in [30, 5000] {
             let line = format!("print {}{end}", piece.repeat(times));
-            let _ = crate::script::check_syntax(&line);
+            let _ = crate::script::check_syntax(&line, &[]);
         }
     }
     assert!(start.elapsed() < Duration::from_secs(5));

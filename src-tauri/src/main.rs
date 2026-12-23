@@ -9,7 +9,6 @@ use botcore::{
     BotConfig, ConsoleLine, CoreEvent, EventSink, LogLine, MINECRAFT_VERSION, Manager, QuickAction,
     ScriptSettings, Settings, Snapshot, Store,
     auth::{self, AccountView},
-    check_syntax,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager as _, RunEvent, State};
@@ -182,7 +181,7 @@ fn create_script(app: App, name: &str, source: &str) -> Reply<()> {
 #[tauri::command]
 fn save_script(app: App, name: &str, source: &str) -> Reply<Option<String>> {
     app.store().save_script(name, source).map_err(text)?;
-    Ok(check_syntax(source).err())
+    Ok(app.store().check_script(name, source).err().map(text))
 }
 
 #[tauri::command]

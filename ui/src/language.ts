@@ -4,7 +4,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|every|function|command|trigger|usage|aliases|variables|return|options|if|then|else|otherwise|do while|while|for each|loop|times|exit|continue|stop|wait|until|where|input|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|replace|sort|from|above|below|behind|between|within|at)\b/i;
+  /^(?:on|every|local(?= function)|function|command|trigger|usage|aliases|variables|return|options|if|then|else|otherwise|do while|while|for each|loop|times|exit|continue|stop|wait|until|where|input|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|replace|sort|from|above|below|behind|between|within|at)\b/i;
 const ACTIONS =
   /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell|sneak|sprint|run|start|turn|face|swim up|flee|stay|patrol|circle|dismount)\b/i;
 

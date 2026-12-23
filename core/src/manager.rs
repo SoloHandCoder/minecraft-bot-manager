@@ -201,7 +201,7 @@ impl Manager {
             return self.start_global(name);
         }
         let source = self.store.read_script(name)?;
-        crate::check_syntax(&source).map_err(Error::Invalid)?;
+        self.store.check_script(name, &source)?;
         let bots = self.online();
         if bots.is_empty() {
             return Err(Error::invalid("Connect a bot first."));
@@ -487,7 +487,7 @@ mod tests {
             player: "Steve_1".into(),
         };
         for action in [go, follow] {
-            crate::check_syntax(&action.script().unwrap().1).unwrap();
+            crate::check_syntax(&action.script().unwrap().1, &[]).unwrap();
         }
     }
 

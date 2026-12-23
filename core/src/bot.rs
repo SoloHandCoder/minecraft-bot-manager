@@ -496,7 +496,7 @@ impl Bot {
     }
 
     pub fn run_script(self: &Arc<Self>, name: &str, source: &str) -> Result<()> {
-        crate::check_syntax(source).map_err(Error::Invalid)?;
+        self.store.check_script(name, source)?;
         let session = self.live_session()?;
         let mut running = self.scripts.lock();
         if running.iter().any(|s| s.name == name) {
@@ -522,6 +522,7 @@ impl Bot {
             session,
             name,
             source,
+            &self.store.other_scripts(name),
             Arc::new(print),
             variables,
             done,

@@ -37,10 +37,17 @@ pub enum Event {
     Command(usize),
 }
 
+/// A function's name, after its script if that is another one.
+pub type FunctionKey = (Option<String>, String);
+
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
+    /// The script it comes from, if that is another one.
+    pub script: Option<String>,
     pub params: Vec<Param>,
+    /// The type it gives back, and whether that is a list.
+    pub gives: Option<(Type, bool)>,
     pub body: Vec<Line>,
 }
 
@@ -179,7 +186,7 @@ pub enum Expr {
     Trades(Box<Expr>),
     FailureReason,
     Prop(Prop, Box<Expr>),
-    Call(String, Vec<Expr>),
+    Call(FunctionKey, Vec<Expr>),
     World(Box<WorldExpr>),
     Data(Box<DataExpr>),
     Near(Box<NearExpr>),

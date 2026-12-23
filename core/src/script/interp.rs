@@ -158,6 +158,8 @@ struct Frame {
     inputs: RefCell<List>,
     /// The reason the last action failed, if it did.
     failure: RefCell<Option<String>>,
+    /// Where its lines are, if in another script.
+    script: Option<String>,
     line: Cell<usize>,
     depth: usize,
 }
@@ -170,6 +172,7 @@ impl Frame {
             loops: Default::default(),
             args: Default::default(),
             failure: Default::default(),
+            script: None,
             line: Cell::new(0),
             depth,
             inputs: Default::default(),
@@ -348,7 +351,9 @@ impl<'p, B: Body> Run<'p, B> {
     fn failed(&self, frame: &Frame, line: usize, reason: String) {
         let mut logged = self.logged.borrow_mut();
         if *logged != (line, reason.clone()) {
-            self.body.log(format!("Line {line}: {reason}"));
+            let script = frame.script.as_ref();
+            let of = script.map_or(String::new(), |s| format!(" of \"{s}\""));
+            self.body.log(format!("Line {line}{of}: {reason}"));
             *logged = (line, reason.clone());
         }
         *frame.failure.borrow_mut() = Some(reason);
@@ -1002,7 +1007,8 @@ impl<'p, B: Body> Run<'p, B> {
                 self.prop(*prop, of)
             }
             Expr::Call(name, args) => {
-                let function = self.program.functions.iter().find(|f| f.name == *name);
+                let mut functions = self.program.functions.iter();
+                let function = functions.find(|f| f.script == name.0 && f.name == name.1);
                 let function = function.expect("the parser checked this");
                 self.call_function(function, args, frame).await?
             }

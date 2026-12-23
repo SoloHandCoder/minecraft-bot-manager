@@ -2805,7 +2805,13 @@ Since: 0.1.1
 [local] function <name>([<name>[: <type>] [= %value%], ...]) [:: <type>]:
 ```
 
-Gives a name to lines you use more than once. The values you pass arrive as local variables. The types are optional; with one, passing something else is a mistake. A plural type, such as `numbers`, takes a list, which arrives as `{_name::*}`. A value after `=` is used when nothing is passed.
+Gives a name to lines you use more than once. Every script can use it, not only the one it is in, also when that one is not running. With `local` before it, only its own script can.
+
+If two scripts have a function with the same name, others have to know which one you mean, so give one another name or make it local. A script always uses its own first. A running script keeps the functions as they were when it started.
+
+`return` ends the function and gives a value back. The type after `::` is optional; with one, giving back something else is a mistake, and a plural type gives back a list.
+
+The values you pass arrive as local variables. The types are optional; with one, passing something else is a mistake. A plural type, such as `numbers`, takes a list, which arrives as `{_name::*}`. A value after `=` is used when nothing is passed.
 
 ### Store something
 
@@ -2818,6 +2824,33 @@ function store(item):
 on start:
 	store("cobblestone")
 	store("dirt")
+```
+
+### Only for this script
+
+```sk
+local function is_safe(place: location) :: boolean:
+	if light level at {_place} > 7:
+		return true
+	return false
+
+on start:
+	if is_safe(bot's position) is true:
+		print "No monsters can spawn here."
+```
+
+### Give a list back
+
+```sk
+function big_ones(numbers: numbers) :: numbers:
+	loop {_numbers::*}:
+		if loop-value > 10:
+			add loop-value to {_big::*}
+	return {_big::*}
+
+on start:
+	set {_found::*} to big_ones((4, 25 and 60))
+	print "%size of {_found::*}% are big: %{_found::*}%"
 ```
 
 ### Give a value back

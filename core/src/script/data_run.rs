@@ -417,6 +417,29 @@ fn in_order(value: &Value, compare: Compare, other: &Value) -> bool {
     compared(value, compare, other)
 }
 
+/// Makes sure a function gives back what its `:: type` says.
+fn given_back(function: &Function, value: Value) -> Did<Value> {
+    let Some((kind, many)) = function.gives else {
+        return Ok(value);
+    };
+    let name = &function.name;
+    let convert = |value: Value| {
+        if matches!(value, Value::None) {
+            return Ok(value);
+        }
+        kind.convert(value.clone())
+            .ok_or_else(|| format!("{name} should give back {}, not {value}", kind.name()))
+    };
+    match value {
+        Value::List(list) if many => {
+            let list: Did<_> = list.into_iter().map(convert).collect();
+            Ok(Value::List(list?))
+        }
+        Value::List(_) => Err(format!("{name} should give back one value, not a list")),
+        value => convert(value),
+    }
+}
+
 impl<'p, B: Body> Run<'p, B> {
     /// Fills in what the script gives variables that aren't set yet.
     pub(super) async fn set_defaults(&self) {
@@ -528,7 +551,8 @@ impl<'p, B: Body> Run<'p, B> {
         if frame.depth >= CALL_DEPTH {
             return Err(format!("{name} calls itself too many times"));
         }
-        let inner = Frame::new(None, frame.depth + 1);
+        let mut inner = Frame::new(None, frame.depth + 1);
+        inner.script.clone_from(&function.script);
         for (i, param) in function.params.iter().enumerate() {
             // Defaults may not use what belongs to the caller.
             let (expr, frame) = match (args.get(i), &param.default) {
@@ -568,7 +592,7 @@ impl<'p, B: Body> Run<'p, B> {
             }
         }
         Ok(match self.lines(&function.body, &inner).await {
-            Flow::Return(value) => value,
+            Flow::Return(value) => given_back(function, value)?,
             _ => Value::None,
         })
     }
