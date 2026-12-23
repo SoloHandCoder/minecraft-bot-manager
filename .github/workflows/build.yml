@@ -52,7 +52,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: gh release create "$TAG" Minecraft-Bot-Manager-* --title "$TAG" --generate-notes
+      # The release already exists if the tag was made on GitHub's release page.
+      - run: |
+          gh release view "$TAG" || gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release upload "$TAG" Minecraft-Bot-Manager-* --clobber
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

@@ -26,8 +26,8 @@ Installers for Windows, macOS and Linux are made on GitHub:
 - **To try it:** open **Actions**, choose **Build app** and press **Run workflow**.
   The finished run's page has the installers.
 - **To publish a version:** set the same version in `src-tauri/tauri.conf.json`, then
-  push a tag such as `v0.1.0`. The installers appear under **Releases**, which is
-  where the website's download buttons lead.
+  publish a release with a new tag such as `v0.1.0`. The installers are added to it
+  when the build finishes, and the website's download buttons lead there.
 
 To run it from source, install [Rust](https://rustup.rs),
 [Node.js](https://nodejs.org) 22 or later, and
