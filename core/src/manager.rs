@@ -306,6 +306,6 @@ mod tests {
             }
             thread::sleep(std::time::Duration::from_millis(50));
         }
-        panic!("still connecting after 10 seconds");
+        panic!("still connecting after 10 seconds: {:?}", m.log(&bot.id));
     }
 }

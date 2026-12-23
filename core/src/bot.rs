@@ -14,7 +14,9 @@ use std::{
 use azalea::{
     Client, Event, StartClientOpts,
     auto_reconnect::AutoReconnectDelay,
+    connection::RawConnection,
     entity::inventory::Inventory,
+    join::CreateConnectionTask,
     prelude::Account,
     protocol::{
         address::ResolvableAddr,
@@ -323,6 +325,7 @@ impl Bot {
 
         let me = client.username();
         let mut online = false;
+        let mut checks = 0;
         let mut health = 0.0;
         let mut died: Option<Instant> = None;
         let mut deadline = Instant::now() + JOIN_TIMEOUT;
@@ -342,6 +345,12 @@ impl Bot {
                 _ = refresh.tick() => {
                     if online {
                         self.refresh(&client);
+                    } else if has_no_connection(&client) {
+                        checks += 1;
+                        // Azalea's own report can still be on its way.
+                        if checks > 2 {
+                            return lost(format!("Couldn't connect to {}.", config.server));
+                        }
                     }
                     continue;
                 }
@@ -518,6 +527,13 @@ impl Bot {
 /// Removes the `minecraft:` that starts nearly every name in the game.
 pub fn short(name: &str) -> String {
     name.strip_prefix("minecraft:").unwrap_or(name).to_owned()
+}
+
+/// Whether it is neither connected nor trying to. A refusal can come so fast that
+/// Azalea reports it before we listen, and then nothing else would tell us.
+fn has_no_connection(client: &Client) -> bool {
+    client.component::<CreateConnectionTask>().is_err()
+        && client.component::<RawConnection>().is_err()
 }
 
 /// The bot's 36 main slots. Slots 0 to 8 are the hotbar.
