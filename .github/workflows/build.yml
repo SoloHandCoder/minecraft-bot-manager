@@ -1,17 +1,50 @@
 name: Build app
 
-# Only runs when asked to or for a new version, since private repositories have
-# limited minutes.
+# A new version number in tauri.conf.json on main is built and released, and gets
+# its tag, by itself. Running this by hand only builds the installers.
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths: ["src-tauri/tauri.conf.json"]
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+          else
+            tag=v$(jq -er .version src-tauri/tauri.conf.json)
+            # Other settings in that file can change without a new version.
+            tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+            if grep -qxF "refs/tags/$tag" <<< "$tags"; then
+              echo "$tag already exists, so there is nothing to release."
+              exit
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "release=$tag" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -43,8 +76,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
-    needs: build
+    needs: [version, build]
+    if: needs.version.outputs.release != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -54,9 +87,9 @@ jobs:
           merge-multiple: true
       # The release already exists if the tag was made on GitHub's release page.
       - run: |
-          gh release view "$TAG" || gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release view "$TAG" || gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           gh release upload "$TAG" Minecraft-Bot-Manager-* --clobber
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.release }}
