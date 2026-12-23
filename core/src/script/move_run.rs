@@ -98,6 +98,8 @@ pub struct BackgroundWalk {
     target: Value,
     walk: Walk,
     line: usize,
+    /// How often the script had said to stop by then.
+    halts: u32,
 }
 
 /// Walks that go on while the script does other things.
@@ -230,11 +232,14 @@ fn main_direction(yaw: f64) -> &'static str {
 impl<B: Body> Run<'_, B> {
     /// Goes somewhere while the script carries on. Never stops the script.
     pub(super) async fn walk_there(&self, walk: BackgroundWalk) -> bool {
-        let halts = self.moves.halts.get();
-        let result = self.body.go_to(&walk.target, walk.walk).await;
+        let result = if self.moves.halts.get() == walk.halts {
+            self.body.go_to(&walk.target, walk.walk).await
+        } else {
+            Ok(())
+        };
         self.moves.walking.set(self.moves.walking.get() - 1);
         if let Err(reason) = result
-            && self.moves.halts.get() == halts
+            && self.moves.halts.get() == walk.halts
             && reason != ELSEWHERE
         {
             self.body.log(format!("Line {}: {reason}", walk.line));
@@ -444,6 +449,7 @@ impl<B: Body> Run<'_, B> {
                     target,
                     walk,
                     line: frame.line.get(),
+                    halts: self.moves.halts.get(),
                 });
                 self.moves.added.notify_one();
                 Ok(())

@@ -117,6 +117,7 @@ pub(super) fn ending_follows(line: &Phrase, skip: usize) -> bool {
             "whose",
             "except",
             "excluding",
+            "not including",
             "other than",
             "sorted by",
         ])
@@ -682,7 +683,14 @@ impl Scope {
                 })
                 .map(Some);
         }
-        if line.one_of(&["except for", "except", "excluding", "other than", "but not"]) {
+        if line.one_of(&[
+            "except for",
+            "except",
+            "excluding",
+            "not including",
+            "other than",
+            "but not",
+        ]) {
             return self
                 .about(line, |scope, line, input| {
                     let mut unwanted = vec![scope.held(line, Self::expr)?];
@@ -867,7 +875,7 @@ impl Scope {
         let of = line.word("of") || is_word(line, -1, "of");
         let list = if of {
             line.word("the");
-            self.power(line)?
+            self.items(line)?
         } else {
             let Some(kinds) = self.kinds(line, false)? else {
                 line.at = start;

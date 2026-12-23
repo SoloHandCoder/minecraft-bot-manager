@@ -517,7 +517,15 @@ impl Bot {
             bot.update(|s| s.scripts.retain(|s| *s != script));
             running.retain(|s| s.name != script);
         };
-        running.push(script::start(session, name, source, Arc::new(print), done));
+        let variables = self.store.variables().clone();
+        running.push(script::start(
+            session,
+            name,
+            source,
+            Arc::new(print),
+            variables,
+            done,
+        ));
         Ok(())
     }
 

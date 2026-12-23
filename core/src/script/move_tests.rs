@@ -303,6 +303,12 @@ start going to nearest cow",
 }
 
 #[test]
+fn a_newer_walk_replaces_one_that_has_not_begun() {
+    let log = play("start going to nearest cow\nstart going to nearest chest");
+    assert_eq!(log, ["go to chest"]);
+}
+
+#[test]
 fn asking_for_too_many_blocks_is_refused() {
     for expr in [
         "size of blocks within -9999, 0, -9999 and 9999, 300, 9999",

@@ -2,7 +2,7 @@
 # Only the players in this list are listened to.
 
 on start:
-	add "YourName" to {bosses::*}
+	set {bosses::*} to "YourName"
 	print "Listening to %{bosses::*}%"
 
 on chat:

@@ -46,6 +46,9 @@ These can also be written without `event-`. Every event has `event-world` too.
 The [documentation](https://solohandcoder.github.io/minecraft-bot-manager/documentation.html)
 lists them all, with examples.
 
+`command /name:` runs when a player writes `!name` in chat. See
+[Commands](#commands).
+
 Lines outside any event run at the start, so a short script doesn't need
 `on start:`.
 
@@ -64,7 +67,12 @@ else:
 	jump
 ```
 
-A condition on a line of its own stops the event there unless it is true:
+Short ones fit on one line: `if bot's food < 15: eat bread`, or
+`eat bread if bot's food < 15`. For many conditions, put one on each line below
+`if any:` or `if all:`, followed by `then:`.
+
+A condition on a line of its own skips the rest of its section unless it is true.
+Directly in an event, that ends the event. In a loop, the next round begins.
 
 ```sk
 on chat:
@@ -78,6 +86,9 @@ on chat:
 | `message is "yes" or "ok"` | It is any of these |
 | `{x} is greater than 5`, `less than`, `at least`, `at most` | Also `>`, `<`, `>=`, `<=` |
 | `message contains "hello"` | The text, or list, has it |
+| `message starts with "bot"`, `ends with` | |
+| `{x} is between 1 and 10` | It is one of the two or lies in between |
+| `player is in {friends::*}` | The list has it |
 | `{x} is set`, `nearest cow exists` | There is one |
 | `bot has 5 diamonds` | It carries at least that many |
 | `bot has room` | It has an empty slot |
@@ -96,10 +107,15 @@ Join conditions with `and` and `or`, and put `not` in front to turn one around.
 | `loop 10 times:` | Repeats. `loop-number` counts from 1 |
 | `loop all oak logs within 20 blocks:` | Once for each. `loop-block` is the current one |
 | `loop {names::*}:` | Once for each thing in a list |
+| `loop integers from 1 to 5:` | Counts |
+| `for each {_name} in {names::*}:` | Puts each thing in a variable of your own |
 | `while bot has room:` | Repeats as long as the condition is true |
+| `do while bot has room:` | The same, but runs at least once |
 
-`loop-value` always works, and `loop-index` is its place in the list. `exit loop`
-leaves the loop and `continue` skips to the next round.
+`loop-value` always works, and `loop-index` is its place in the list. With loops
+inside each other, `loop-value-1` is from the outermost and `loop-value-2` from the
+next. `exit loop` leaves the loop, `exit 2 loops` leaves two, and `continue` skips to
+the next round.
 
 ## Variables
 
@@ -109,13 +125,37 @@ add 1 to {visits}
 remove 1 from {visits}
 delete {home}
 
-add "Steve" to {friends::*}
+set {friends::*} to "Steve" and "Alex"
+add "Kim" to {friends::*}
 set {homes::%bot's name%} to bot's position
 ```
 
-- `{home}` can be used by the whole script until it ends.
-- `{_home}`, with a `_`, belongs only to the event or function it is in.
+Variables work as in Skript:
+
+- `{home}` is shared by all scripts and all bots, and is still there after you close
+  the app. If each bot needs its own, put its name in: `{homes::%bot's name%}`.
+- `{_home}`, with a `_`, belongs only to the event, command or function it is in.
+- `{-home}` is shared, but forgotten when the app closes.
 - `{friends::*}` is a list. `{friends::1}` is one thing in it.
+
+Because `{friends::*}` is kept, `add` in `on start:` would make it longer each time.
+Use `set`, or give it a value only if it has none yet:
+
+```sk
+variables:
+	{visits} = 0
+
+on start:
+	add 1 to {visits}
+```
+
+Players are kept as their name. Mobs and dropped items are forgotten when the app
+closes; everything else is kept. If the file with the variables is ever damaged, the
+app keeps a copy next to it, starts with empty variables and says so in the bot's
+activity.
+
+There is much more for lists, such as `sorted {n::*}`, `first element of {n::*}`,
+`join {n::*} with ", "` and `{n::*} where [input is greater than 5]`.
 
 To put settings at the top, use options. They are filled in before the script runs:
 
@@ -233,9 +273,18 @@ Bots only see the part of the world the server has sent them.
 | `random integer between 1 and 6`, `random element of {list::*}` | |
 | `uppercase of message`, `lowercase of message`, `length of message` | |
 
+| `words of message`, `argument 2 of message` | Split at spaces |
+| `split message at ","` | A list |
+| `message parsed as integer` | Also `number`, `boolean`, `time span`, `player`, `item`, `block` and more. Not set if it isn't one |
+| `first 3 characters of message`, `characters 2 to 5 of message` | |
+| `now`, `time since {seen}`, `5 minutes ago` | |
+| `{x} otherwise 5` | `5` if `{x}` isn't set |
+| `"yes" if {x} is 1 else "no"` | |
+
 Sums use `+`, `-`, `*`, `/` and `^`, with brackets. There are also `round(x)`,
 `floor(x)`, `ceil(x)`, `abs(x)`, `sqrt(x)`, `min(a, b)`, `max(a, b)`, `mod(a, b)` and
-`location(x, y, z)`.
+`location(x, y, z)`. The [documentation](https://solohandcoder.github.io/minecraft-bot-manager/documentation.html)
+has the rest, such as `sin(x)`, `sum({n::*})` and `clamp(x, 1, 64)`.
 
 ## Functions
 
@@ -254,6 +303,23 @@ on start:
 	store("cobblestone")
 	print double(4)
 ```
+
+Values can have a type and a default: `function store(item: item, count: number = 64):`.
+A plural type, such as `items`, takes a list.
+
+## Commands
+
+```sk
+command /give <amount: integer> <what: item>:
+	usage: !give 5 dirt
+	trigger:
+		go to event-player
+		drop {_amount} of {_what}
+```
+
+Players call it by writing `!give 5 dirt` in chat, as Minecraft wouldn't send the bot
+a message that starts with `/`. `arg-1` and `arg-2` work too. Put `[` and `]` around
+an argument that can be left out. Someone who gets it wrong is told the usage.
 
 ## Scripts from other people
 

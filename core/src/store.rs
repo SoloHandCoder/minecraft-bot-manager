@@ -1,16 +1,19 @@
 //! Saves bots, scripts and accounts as plain files in one folder.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use std::collections::BTreeMap;
-
-use crate::types::{BotConfig, Error, Result, ScriptSettings, Settings};
+use crate::{
+    script::Variables,
+    types::{BotConfig, Error, Result, ScriptSettings, Settings},
+};
 
 const STARTER_SCRIPTS: &[(&str, &str)] = &[
     (
@@ -39,12 +42,17 @@ const STARTER_SCRIPTS: &[(&str, &str)] = &[
 #[derive(Clone, Debug)]
 pub struct Store {
     dir: PathBuf,
+    variables: Arc<Variables>,
 }
 
 impl Store {
     /// Opens the folder, creating it with the starter scripts the first time.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
-        let store = Self { dir: dir.into() };
+        let dir = dir.into();
+        let store = Self {
+            variables: Variables::open(dir.join("variables.json")),
+            dir,
+        };
         let scripts = store.scripts_dir();
         if !scripts.exists() {
             fs::create_dir_all(&scripts).map_err(|e| io(&scripts, e))?;
@@ -53,6 +61,11 @@ impl Store {
             }
         }
         Ok(store)
+    }
+
+    /// What all scripts of all bots share.
+    pub(crate) fn variables(&self) -> &Arc<Variables> {
+        &self.variables
     }
 
     fn scripts_dir(&self) -> PathBuf {
@@ -187,7 +200,7 @@ fn io(path: &Path, source: std::io::Error) -> Error {
 }
 
 /// Writes to a temporary file first so a crash can't leave half a file.
-fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     let tmp = path.with_extension("tmp");
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);

@@ -1,4 +1,6 @@
 use super::{
+    args::{Command, Type},
+    data_ast::{DataCond, DataExpr, DataStatement},
     move_ast::{Move, WorldCond, WorldExpr},
     near::{NearCond, NearExpr},
     value::Value,
@@ -8,7 +10,12 @@ use super::{
 pub struct Program {
     pub triggers: Vec<Trigger>,
     pub functions: Vec<Function>,
+    pub commands: Vec<Command>,
+    pub defaults: Vec<(DefaultName, Expr)>,
 }
+
+/// The name of a variable, split where any value fits.
+pub type DefaultName = Vec<String>;
 
 #[derive(Debug)]
 pub struct Trigger {
@@ -26,13 +33,24 @@ pub enum Event {
     PlayerQuit,
     /// In seconds.
     Every(f64),
+    /// One of the program's commands.
+    Command(usize),
 }
 
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
-    pub params: Vec<String>,
+    pub params: Vec<Param>,
     pub body: Vec<Line>,
+}
+
+#[derive(Debug)]
+pub struct Param {
+    pub name: String,
+    pub kind: Type,
+    /// Takes a list.
+    pub many: bool,
+    pub default: Option<Expr>,
 }
 
 #[derive(Debug)]
@@ -49,8 +67,10 @@ pub enum Statement {
     LoopList(Expr, Vec<Line>),
     /// Stops the trigger unless it holds.
     Require(Cond),
-    ExitLoop,
-    Continue,
+    /// Ends this many of the sections it is in.
+    Leave(usize),
+    /// Goes on with the loop outside this many sections.
+    Continue(usize),
     Stop,
     StopScript,
     Return(Option<Expr>),
@@ -59,7 +79,6 @@ pub enum Statement {
     Set(VarRef, Expr),
     Add(Expr, VarRef),
     Remove(Expr, VarRef),
-    Delete(VarRef),
 
     Say(Expr),
     Whisper(Expr, Expr),
@@ -104,6 +123,7 @@ pub enum Statement {
         to: Expr,
     },
     Move(Box<Move>),
+    Data(Box<DataStatement>),
 }
 
 #[derive(Debug)]
@@ -116,9 +136,8 @@ pub enum Amount {
 #[derive(Debug)]
 pub struct VarRef {
     pub local: bool,
-    /// The name, split at each `::`.
-    pub parts: Vec<Vec<Part>>,
-    /// Ends in `::*`.
+    pub name: Vec<Part>,
+    /// Ended in `::*`, which isn't part of the name.
     pub list: bool,
 }
 
@@ -162,6 +181,7 @@ pub enum Expr {
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
     World(Box<WorldExpr>),
+    Data(Box<DataExpr>),
     Near(Box<NearExpr>),
 }
 
@@ -237,5 +257,6 @@ pub enum Cond {
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
     World(Box<WorldCond>),
+    Data(Box<DataCond>),
     Near(Box<NearCond>),
 }

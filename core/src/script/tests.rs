@@ -262,7 +262,7 @@ impl Body for Fake {
 }
 
 fn play_with(source: &str, fake: &Fake) -> Vec<String> {
-    let outcome = run(source, &CancellationToken::new(), fake);
+    let outcome = run(source, &CancellationToken::new(), fake, &Default::default());
     assert_eq!(outcome, Outcome::Finished, "{source}");
     fake.log.borrow().clone()
 }
@@ -290,7 +290,7 @@ fn values_read_like_english() {
         ("2 ^ 3 ^ 2", "512"),
         ("10 / 4", "2.5"),
         ("\"a\" + 1", "a1"),
-        ("90 seconds", "1.5 minutes"),
+        ("90 seconds", "1 minute and 30 seconds"),
         ("bot's name", "Miner"),
         ("bot's world", "overworld"),
         ("bot's position", "0.5, 64, 0.5"),
@@ -633,7 +633,7 @@ fn stubborn_scripts_can_be_stopped() {
         // The same stack a real script gets.
         let outcome = thread::Builder::new()
             .stack_size(crate::script::STACK)
-            .spawn(move || run(source, &stop, &Fake::default()))
+            .spawn(move || run(source, &stop, &Fake::default(), &Default::default()))
             .unwrap()
             .join()
             .unwrap();
@@ -875,7 +875,7 @@ fn unclear_searches_are_refused() {
             "loop players in radius 5 where input is 1:\n\tjump",
             "write what to keep",
         ),
-        ("print input", "didn't understand"),
+        ("print input", "input only works in"),
         ("print all players that jump", "expected \"is\""),
         (
             "print players in radius 5 where [input is 1",
@@ -973,3 +973,6 @@ fn deep_searches_are_refused_quickly() {
     }
     assert!(start.elapsed() < Duration::from_secs(5));
 }
+
+#[path = "data_tests.rs"]
+mod data;

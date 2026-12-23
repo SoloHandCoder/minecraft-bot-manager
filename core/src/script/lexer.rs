@@ -14,7 +14,7 @@ pub enum Token {
 
 const SIGNS: &[&str] = &[
     "!=", "<=", ">=", "'s", "=", "<", ">", "+", "-", "*", "/", "^", "(", ")", ",", ":", "%", "[",
-    "]", "~",
+    "]", "~", "?",
 ];
 
 pub fn tokens(line: &str) -> Result<Vec<Token>, String> {

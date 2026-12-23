@@ -14,13 +14,13 @@ const FEW: usize = 256;
 
 /// Holds what a `where [...]` looks at. Taking it away when dropped keeps it
 /// right even if a time limit ends this halfway.
-struct Looking<'a> {
+pub(super) struct Looking<'a> {
     frame: &'a Frame,
     depth: usize,
 }
 
 impl<'a> Looking<'a> {
-    fn at(frame: &'a Frame, index: String, value: Value) -> Self {
+    pub fn at(frame: &'a Frame, index: String, value: Value) -> Self {
         let mut inputs = frame.inputs.borrow_mut();
         let depth = inputs.len();
         inputs.push((index, value));
@@ -60,21 +60,6 @@ fn input(frame: &Frame, depth: usize) -> Option<(String, Value)> {
         depth => inputs.get(depth),
     }
     .cloned()
-}
-
-/// A loop's index, which is a number where it can be.
-fn index_value(index: &str) -> Value {
-    index
-        .parse()
-        .map_or(Value::Text(index.to_owned()), Value::Number)
-}
-
-fn numbered(values: Vec<Value>) -> List {
-    values
-        .into_iter()
-        .enumerate()
-        .map(|(i, v)| ((i + 1).to_string(), v))
-        .collect()
 }
 
 fn values(list: List) -> Vec<Value> {

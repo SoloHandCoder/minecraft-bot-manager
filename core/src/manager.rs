@@ -369,6 +369,7 @@ impl Manager {
         for thread in threads {
             let _ = thread.join();
         }
+        self.store.variables().save();
     }
 }
 
@@ -514,5 +515,19 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(50));
         }
         panic!("still connecting after 10 seconds: {:?}", m.log(&bot.id));
+    }
+
+    #[test]
+    fn closing_the_app_keeps_the_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = manager(dir.path());
+        let variables = m.store.variables();
+        variables
+            .change("x", |v| v.set("x", crate::script::number(5.0)))
+            .unwrap();
+        m.shut_down();
+        let again = manager(dir.path());
+        let kept = again.store.variables().read(|v| v.get("x").is_some());
+        assert!(kept);
     }
 }
