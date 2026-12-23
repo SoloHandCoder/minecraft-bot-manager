@@ -252,6 +252,7 @@ fn main() {
             });
             let manager = Manager::new(Store::open(dir)?, sink)?;
             let auto_update = manager.store().settings()?.auto_update;
+            manager.start_global_scripts();
             app.manage(Arc::new(manager));
             if auto_update && !cfg!(debug_assertions) {
                 updates::update_at_start(app.handle().clone());

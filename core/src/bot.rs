@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     auth,
-    script::{self, GameEvent, RunningScript, Watch, Watcher},
+    script::{self, GameEvent, Roster, RunningScript, Said, Setting, Watch, Watcher, Who},
     store::Store,
     surroundings::Surroundings,
     types::*,
@@ -77,6 +77,7 @@ pub struct Bot {
     connection: Mutex<Option<Connection>>,
     session: Mutex<Option<Session>>,
     scripts: Mutex<Vec<RunningScript>>,
+    roster: Arc<Roster>,
     /// Called each time the bot has joined.
     joined: Joined,
 }
@@ -97,6 +98,7 @@ impl Bot {
         config: BotConfig,
         store: Store,
         sink: EventSink,
+        roster: Arc<Roster>,
         joined: impl Fn(&Arc<Bot>) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -112,6 +114,7 @@ impl Bot {
             connection: Default::default(),
             session: Default::default(),
             scripts: Default::default(),
+            roster,
             joined: Box::new(joined),
         })
     }
@@ -210,6 +213,7 @@ impl Bot {
                 }));
                 if result.is_err() {
                     bot.stop_scripts();
+                    bot.roster.leave(&bot.id);
                     *bot.session.lock() = None;
                     let message = "The bot crashed. Connect it again to carry on.";
                     bot.log(LogKind::Error, message);
@@ -283,6 +287,10 @@ impl Bot {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !self.scripts.lock().is_empty() && Instant::now() < deadline {
             sleep(Duration::from_millis(20)).await;
+        }
+        if self.roster.leave(&self.id) {
+            // Gives the scripts for all bots a moment to let go of it.
+            sleep(Duration::from_millis(100)).await;
         }
         let session = self.session.lock().take();
         if let Some(session) = session {
@@ -388,6 +396,14 @@ impl Bot {
                     if !online {
                         online = true;
                         self.log(LogKind::Info, "Joined the server");
+                        if let Some(session) = self.session.lock().clone() {
+                            let who = Who {
+                                id: self.id.clone(),
+                                name: self.config().name,
+                                username: me.clone(),
+                            };
+                            self.roster.join(who, session);
+                        }
                         self.set_status(Status::Online, None);
                         self.refresh(&client);
                         (self.joined)(self);
@@ -503,7 +519,7 @@ impl Bot {
 
     pub fn run_script(self: &Arc<Self>, name: &str, source: &str) -> Result<()> {
         self.store.check_script(name, source)?;
-        let session = self.live_session()?;
+        self.live_session()?;
         let mut running = self.scripts.lock();
         if running.iter().any(|s| s.name == name) {
             return Err(Error::invalid(format!(
@@ -523,17 +539,26 @@ impl Bot {
             bot.update(|s| s.scripts.retain(|s| *s != script));
             running.retain(|s| s.name != script);
         };
-        let variables = self.store.variables().clone();
-        running.push(script::start(
-            session,
-            name,
-            source,
-            &self.store.other_scripts(name),
-            Arc::new(print),
-            variables,
-            done,
-        ));
+        let setting = Setting {
+            own: Some(self.id.clone()),
+            roster: self.roster.clone(),
+            others: self.store.other_scripts(name),
+            variables: self.store.variables().clone(),
+            print: Arc::new(print),
+        };
+        running.push(script::start(name, source, setting, done));
         Ok(())
+    }
+
+    /// Passes a line from the console to its scripts, and says whether any was
+    /// listening.
+    pub fn tell_scripts(&self, text: &str) -> bool {
+        let said = || Said {
+            text: text.to_owned(),
+            bot: Some(self.id.clone()),
+        };
+        let scripts = self.scripts.lock();
+        scripts.iter().filter(|s| s.tell(said())).count() > 0
     }
 
     /// Says whether it was running.

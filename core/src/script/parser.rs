@@ -1,7 +1,10 @@
 //! Turns a script into a syntax tree. Every mistake that can be found before
 //! running is found here, so a bot doesn't stop halfway through its work.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    thread,
+};
 
 use super::{
     args,
@@ -19,6 +22,8 @@ mod data_parse;
 mod move_syntax;
 #[path = "near_syntax.rs"]
 mod near_syntax;
+#[path = "team_syntax.rs"]
+mod team_syntax;
 
 type Parsed<T> = Result<T, String>;
 
@@ -30,7 +35,20 @@ const TOO_MANY_STEPS: usize = 20_000;
 const TOO_LONG: usize = 2000;
 
 /// Reads a script. It can use the functions of others, which are given by name.
+///
+/// Values inside each other go deep into the stack, and the window's thread has
+/// only a small one on Windows.
 pub fn parse(source: &str, others: &[(String, String)]) -> Result<Program, String> {
+    thread::scope(|scope| {
+        let work = thread::Builder::new()
+            .stack_size(PARSER_STACK)
+            .spawn_scoped(scope, || parse_here(source, others));
+        let result = work.expect("threads can always be created").join();
+        result.unwrap_or_else(|_| Err("this script can't be read".into()))
+    })
+}
+
+fn parse_here(source: &str, others: &[(String, String)]) -> Result<Program, String> {
     let mut others: Vec<(&str, Vec<Block>)> = others
         .iter()
         .filter(|(_, source)| source.to_lowercase().contains("function"))
@@ -95,6 +113,8 @@ pub fn parse(source: &str, others: &[(String, String)]) -> Result<Program, Strin
     add_called(&mut program, parser.called, &others)?;
     Ok(program)
 }
+
+const PARSER_STACK: usize = 32 * 1024 * 1024;
 
 /// How the script itself is called where its name is needed. No script can have
 /// this name.
@@ -318,6 +338,28 @@ fn basic_event(tokens: &[Token]) -> Parsed<Option<Event>> {
     const EVENTS: &[(&[&str], Event)] = &[
         (&["start", "script start", "run", "load"], Event::Start),
         (&["chat", "chat message", "message"], Event::Chat),
+        (
+            &[
+                "console message",
+                "console input",
+                "console command",
+                "console",
+            ],
+            Event::Console,
+        ),
+        (
+            &["bot join", "bot connect", "bot connected"],
+            Event::BotJoined,
+        ),
+        (
+            &[
+                "bot leave",
+                "bot quit",
+                "bot disconnect",
+                "bot disconnected",
+            ],
+            Event::BotLeft,
+        ),
         (&["death", "bot death"], Event::Death),
         (&["damage", "bot damage"], Event::Damage),
         (&["join", "player join"], Event::PlayerJoin),
@@ -551,6 +593,9 @@ impl Scope {
         if let Some(statement) = self.data_block(block, line)? {
             return Ok(statement);
         }
+        if let Some(statement) = self.as_bots(block, line)? {
+            return Ok(statement);
+        }
         if line.word("while") {
             let condition = self.cond(line).map_err(error)?;
             line.end().map_err(error)?;
@@ -617,6 +662,9 @@ impl Scope {
             && self.functions.contains_key(&word.to_lowercase())
         {
             return Ok(Some(S::Call(self.expr(line)?)));
+        }
+        if let Some(statement) = self.make(line)? {
+            return Ok(Some(statement));
         }
         if let Some(statement) = self.data_effect(line)? {
             return Ok(Some(statement));
@@ -1141,6 +1189,9 @@ impl Scope {
 
     fn phrase(&mut self, line: &mut Phrase) -> Parsed<Expr> {
         let boxed = Box::new;
+        if let Some(bots) = self.team_expr(line)? {
+            return Ok(bots);
+        }
         if let Some(ours) = self.act_expr(line)? {
             return Ok(ours);
         }
@@ -1278,7 +1329,11 @@ impl Scope {
         let start = line.at;
         let (value, events, name): (_, &[Event], _) = if line.one_of(&["message", "event-message"])
         {
-            (EventValue::Message, &[Event::Chat], "message")
+            (
+                EventValue::Message,
+                &[Event::Chat, Event::Console],
+                "message",
+            )
         } else if line.one_of(&["player", "event-player", "sender"]) {
             (
                 EventValue::Player,
@@ -1301,7 +1356,9 @@ impl Scope {
         }
         line.at = start;
         Err(match value {
-            EventValue::Message => "there is only a message inside on chat".into(),
+            EventValue::Message => {
+                "there is only a message inside on chat and on console message".into()
+            }
             EventValue::Damage => "there is only damage inside on damage".into(),
             EventValue::World => unreachable!("handled above"),
             EventValue::Player => format!(
@@ -1660,6 +1717,7 @@ fn labels(list: &Expr) -> HashSet<String> {
         Expr::ChestItems | Expr::Prop(Prop::Inventory, _) => vec!["item"],
         Expr::Trades(_) => vec!["trade"],
         Expr::Near(near) => return near_syntax::labels(near),
+        Expr::Team(_) => vec!["bot"],
         // Could hold anything, so any name will do.
         _ => vec!["anything"],
     };

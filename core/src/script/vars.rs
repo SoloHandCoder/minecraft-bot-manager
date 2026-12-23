@@ -336,6 +336,8 @@ fn to_saved(value: &Value) -> Option<Saved> {
         Value::Place(p) if p.iter().all(|n| n.is_finite()) => Saved::Place(*p),
         Value::Block { pos, name } => Saved::Block(*pos, name.clone()),
         Value::Entity(e) if e.kind == "player" => Saved::Text(e.name.clone()?),
+        // A bot can be found again by its name.
+        Value::Bot(bot) => Saved::Text(bot.name.clone()),
         Value::Trade(t) => {
             Saved::Trade(t.result.clone(), t.price.clone(), t.price_b.clone(), t.left)
         }

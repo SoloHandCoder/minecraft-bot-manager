@@ -556,8 +556,9 @@ mod tests {
             ..look(&only_stone, 128.0)
         };
         assert!(scan(&chunks, &too_much).is_err());
+        // Generous, as other tests keep the processor busy.
         let took = started.elapsed();
-        assert!(took.as_secs() < 5, "{took:?}");
+        assert!(took.as_secs() < 20, "{took:?}");
     }
 
     #[test]

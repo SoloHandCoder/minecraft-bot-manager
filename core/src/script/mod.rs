@@ -16,6 +16,7 @@ mod move_ast;
 mod names;
 mod near;
 mod parser;
+mod team;
 mod time;
 mod value;
 mod vars;
@@ -24,13 +25,16 @@ mod world;
 
 use std::{sync::Arc, thread, time::Duration};
 
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use interp::GameEvent;
+pub use team::{Roster, Said, Who};
 pub use vars::Variables;
 pub use watch::{Watch, Watcher};
 
-use crate::{bot::Session, types::LogKind};
+use crate::types::LogKind;
+use team::{Ears, RealTeam, Team};
 
 /// Functions that call each other go deep into the stack.
 const STACK: usize = 64 * 1024 * 1024;
@@ -40,6 +44,15 @@ pub type Print = Arc<dyn Fn(String) + Send + Sync>;
 pub struct RunningScript {
     pub name: String,
     pub stop: CancellationToken,
+    console: mpsc::UnboundedSender<Said>,
+    ears: Arc<Ears>,
+}
+
+impl RunningScript {
+    /// Passes on a line from the console, and says whether it was listening.
+    pub fn tell(&self, said: Said) -> bool {
+        self.ears.hears(&said.text) && self.console.send(said).is_ok()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,30 +79,48 @@ pub fn check_syntax(source: &str, others: &[(String, String)]) -> Result<(), Str
     parser::parse(source, others).map(|_| ())
 }
 
+/// Where a script runs and what it can use.
+pub struct Setting {
+    /// The bot it runs as, or `None` if it runs once for all of them.
+    pub own: Option<String>,
+    pub roster: Arc<Roster>,
+    /// The names and sources of the scripts whose functions it can use.
+    pub others: Vec<(String, String)>,
+    pub variables: Arc<Variables>,
+    pub print: Print,
+}
+
 pub fn start(
-    session: Session,
     name: &str,
     source: &str,
-    others: &[(String, String)],
-    print: Print,
-    variables: Arc<Variables>,
+    setting: Setting,
     done: impl FnOnce(Outcome) + Send + 'static,
 ) -> RunningScript {
-    let stop = CancellationToken::new();
+    let (console, said) = mpsc::unbounded_channel();
     let running = RunningScript {
         name: name.to_owned(),
-        stop: stop.clone(),
+        stop: CancellationToken::new(),
+        console,
+        ears: Default::default(),
     };
-    let (source, others) = (source.to_owned(), others.to_vec());
+    let (stop, ears) = (running.stop.clone(), running.ears.clone());
+    let source = source.to_owned();
     thread::Builder::new()
         .name("script".into())
         .stack_size(STACK)
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let body = world::BotBody::new(session, print);
-                let outcome = run(&source, &others, &stop, &body, &variables);
-                // Don't leave the bot walking or digging.
-                body.finish();
+                let team = RealTeam {
+                    own: setting.own,
+                    roster: setting.roster,
+                    print: setting.print,
+                    said: said.into(),
+                    ears,
+                    used: Default::default(),
+                };
+                let outcome = run(&source, &setting.others, &stop, &team, &setting.variables);
+                // Don't leave a bot walking or digging.
+                team.finish();
                 outcome
             }))
             .unwrap_or_else(|_| Outcome::Failed("the bot lost its connection".into()));
@@ -99,11 +130,11 @@ pub fn start(
     running
 }
 
-fn run<B: interp::Body>(
+fn run<W: Team>(
     source: &str,
     others: &[(String, String)],
     stop: &CancellationToken,
-    body: &B,
+    team: &W,
     variables: &Arc<Variables>,
 ) -> Outcome {
     let program = match parser::parse(source, others) {
@@ -116,7 +147,7 @@ fn run<B: interp::Body>(
         .expect("a runtime can always be created");
     let problems = || {
         if let Some(problem) = variables.take_problem() {
-            body.log(problem);
+            team.log(problem);
         }
     };
     let watch_problems = async {
@@ -129,7 +160,7 @@ fn run<B: interp::Body>(
         tokio::select! {
             () = stop.cancelled() => Outcome::Stopped,
             () = watch_problems => unreachable!("it never ends"),
-            () = interp::run(&program, body, variables) => Outcome::Finished,
+            () = interp::run(&program, team, variables) => Outcome::Finished,
         }
     });
     problems();

@@ -48,8 +48,11 @@ The editor points out mistakes and their line as you type.
 | `on private message:`, `on server message:` | Has `event-message` |
 | `on health change:`, `on hunger change:` | Has `event-health` or `event-food`, and `event-change` |
 | `on weather change:`, `at 18:00:` | |
+| `on console message:` | When you type in the app's console. Has `event-message` |
+| `on bot connect:`, `on bot disconnect:` | When one of your bots comes or goes. See [Several bots](#several-bots) |
 
-These can also be written without `event-`. Every event has `event-world` too.
+These can also be written without `event-`. Events in the game have `event-world` and
+`event-bot` too.
 The [documentation](https://solohandcoder.github.io/minecraft-bot-manager/documentation.html)
 lists them all, with examples.
 
@@ -156,7 +159,8 @@ on start:
 	add 1 to {visits}
 ```
 
-Players are kept as their name. Mobs and dropped items are forgotten when the app
+Players and bots are kept as their name, and items as their kind and amount, without
+enchantments or wear. Mobs and dropped items are forgotten when the app
 closes; everything else is kept. If the file with the variables is ever damaged, the
 app keeps a copy next to it, starts with empty variables and says so in the bot's
 activity.
@@ -349,6 +353,56 @@ command /give <amount: integer> <what: item>:
 Players call it by writing `!give 5 dirt` in chat, as Minecraft wouldn't send the bot
 a message that starts with `/`. `arg-1` and `arg-2` work too. Put `[` and `]` around
 an argument that can be left out. Someone who gets it wrong is told the usage.
+
+From the app's console, `!give 5 dirt` works as well. There is no `event-player` then,
+and what is wrong is written to the console.
+
+## Several bots
+
+On the **Scripts** page you choose how each script runs:
+
+- **On every bot** (the usual way): every bot gets its own copy, and `bot` is the one it
+  runs for.
+- **Once, for all bots**: there is one copy. It hears the events of every bot, and
+  in an event `bot` is the bot it happened to. Everywhere else, say which one you mean.
+
+```sk
+on start:
+	set {miner} to bot named "Miner"
+	make {miner} hold best tool for stone
+	as {miner}:
+		mine nearest stone
+		say "I got some"
+
+on chat:
+	if event-message is "come here":
+		go to event-player
+		print "%event-bot% is on its way"
+```
+
+| Line | What it does |
+| --- | --- |
+| `bot named "Miner"` | One of your bots that is online |
+| `all bots` | All that are online, also for `loop all bots:` |
+| `event-bot`, `this bot` | The one it happened to, and the one the lines run as |
+| `as {miner}:` | The lines below run as that bot. Several take turns |
+| `make all bots jump` | One action. Several do it at the same time |
+| `{miner}'s health` | Also `position`, `food`, `held item` and the rest |
+
+These work in scripts for each bot too, so one bot can call another.
+
+## The console
+
+What you type in the app's **Console** reaches scripts with `on console message:`,
+unless it is one of the console's own commands. Type `help` to see those.
+
+```sk
+on console message:
+	if first word of event-message is "dig":
+		set {_amount} to 2nd word of event-message parsed as integer
+		loop {_amount} times:
+			mine nearest stone
+```
 
 ## Scripts from other people
 

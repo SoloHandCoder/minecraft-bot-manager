@@ -141,6 +141,10 @@ impl BotBody {
         if self.legs.sneaking.get() {
             client.set_crouching(false);
         }
+    }
+
+    /// Waits until the bots have really let go.
+    pub fn settle() {
         std::thread::sleep(TICK * 3);
     }
 

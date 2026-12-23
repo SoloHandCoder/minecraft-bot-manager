@@ -24,6 +24,12 @@ pub struct Trade {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct BotName {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     None,
     Bool(bool),
@@ -42,6 +48,8 @@ pub enum Value {
     Entity(Box<Entity>),
     Trade(Box<Trade>),
     List(Vec<Value>),
+    /// One of our bots.
+    Bot(Box<BotName>),
     /// An item the bot can see, with all there is to know about it.
     Stack(Box<Stack>),
     /// In milliseconds since 1970.
@@ -91,6 +99,7 @@ impl fmt::Display for Value {
                 }
                 Ok(())
             }
+            Self::Bot(bot) => f.write_str(&bot.name),
             Self::List(items) => {
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {

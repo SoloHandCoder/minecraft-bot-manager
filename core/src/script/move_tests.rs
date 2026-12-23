@@ -5,7 +5,7 @@ use crate::script::move_ast::*;
 
 impl MoveBody for Fake {
     fn hold_key(&self, key: Key, down: bool) {
-        self.log(format!("{key:?} {down}"));
+        self.log.borrow_mut().push(format!("{key:?} {down}"));
     }
     async fn step(&self, step: Step) -> Did {
         let Step {

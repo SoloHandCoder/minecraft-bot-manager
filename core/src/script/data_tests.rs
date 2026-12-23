@@ -496,7 +496,13 @@ fn with_others(source: &str, others: &[(&str, &str)]) -> Result<Vec<String>, Str
     crate::script::check_syntax(source, &others)?;
     let fake = Fake::default();
     let stop = CancellationToken::new();
-    let outcome = crate::script::run(source, &others, &stop, &fake, &Default::default());
+    let outcome = crate::script::run(
+        source,
+        &others,
+        &stop,
+        &FakeTeam::new(&[("Bot", &fake)], false),
+        &Default::default(),
+    );
     assert_eq!(outcome, Outcome::Finished, "{source}");
     Ok(fake.log.take())
 }

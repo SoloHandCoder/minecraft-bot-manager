@@ -211,7 +211,7 @@ fn words(name: &str) -> String {
     name.replace('_', " ")
 }
 
-impl<'p, B: Body> Run<'p, B> {
+impl<'p, W: Team> Run<'p, W> {
     /// Runs a trigger whenever something comes close or leaves, or when it is
     /// some time of day. Returns true if the script should stop.
     pub(super) async fn look_out(&self, trigger: &'p Trigger, event: ActEvent) -> bool {
@@ -221,7 +221,7 @@ impl<'p, B: Body> Run<'p, B> {
             let mut happened = Vec::new();
             match event {
                 ActEvent::At(wanted) => {
-                    let now = self.body.time_of_day();
+                    let now = self.body().time_of_day();
                     if let (Some(now), Some(before)) = (now, last_time) {
                         let passed = (now + 24000 - before) % 24000;
                         let until = (wanted + 24000 - before) % 24000;
@@ -241,7 +241,7 @@ impl<'p, B: Body> Run<'p, B> {
                         Some(kind) => Wanted::Kind(kind),
                     };
                     let now: HashMap<i32, Entity> = self
-                        .body
+                        .body()
                         .find_entities(wanted, range)
                         .into_iter()
                         .map(|e| (e.id, e))
@@ -257,7 +257,7 @@ impl<'p, B: Body> Run<'p, B> {
                             .filter(|e| !there.contains_key(&e.id))
                             .map(|e| {
                                 let name = e.name.clone().map_or(Value::None, Value::Text);
-                                let e = self.body.refresh(e.id).unwrap_or_else(|| e.clone());
+                                let e = self.body().refresh(e.id).unwrap_or_else(|| e.clone());
                                 vec![("entity", Value::Entity(Box::new(e))), ("player", name)]
                             })
                             .collect();
@@ -286,8 +286,8 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     pub(super) fn arrived(&self) {
-        let place = self.body.position().map_or(Value::None, Value::Place);
-        self.body.tell(Happening {
+        let place = self.body().position().map_or(Value::None, Value::Place);
+        self.body().tell(Happening {
             event: ActEvent::Arrive,
             about: None,
             values: vec![("location", place)],
@@ -334,7 +334,6 @@ impl<'p, B: Body> Run<'p, B> {
 
     pub(super) async fn act_ours(&self, effect: &ActEffect, frame: &Frame) -> Did {
         use ActEffect as A;
-        let body = self.body;
         let deed = match effect {
             A::Place { item, spot, target } => Deed::Place {
                 item: self.chosen(item, frame).await?,
@@ -352,13 +351,14 @@ impl<'p, B: Body> Run<'p, B> {
             A::Tend { item, targets } => return self.tend(item, targets, frame).await,
             A::Ride(target) => Deed::Ride(self.entity(target, frame).await?),
             A::LeftClick(target) => match self.target(target, frame).await? {
-                Value::Entity(e) => return body.attack(&e).await,
+                Value::Entity(e) => return self.body().attack(&e).await,
                 other => Deed::LeftClick(block_pos(&other)?),
             },
             A::Plant { item, target } => {
                 let item = self.chosen(item, frame).await?;
                 let pos = self.pos(target, frame).await?;
-                let free = body
+                let free = self
+                    .body()
                     .block_at(pos)
                     .is_none_or(|name| name.ends_with("air") || name == "water");
                 let spot = if free { Spot::At } else { Spot::On };
@@ -385,11 +385,11 @@ impl<'p, B: Body> Run<'p, B> {
                         .kind()
                         .is_some_and(|k| k.contains("chest") || k == "barrel");
                     if chest && *on == Some(false) {
-                        body.close().await;
+                        self.body().close().await;
                         continue;
                     }
                     let pos = block_pos(&target)?;
-                    body.perform(Deed::Switch { pos, on: *on }).await?;
+                    self.body().perform(Deed::Switch { pos, on: *on }).await?;
                 }
                 return Ok(());
             }
@@ -399,7 +399,7 @@ impl<'p, B: Body> Run<'p, B> {
                     return Err("found nothing to wear".into());
                 }
                 for item in items {
-                    body.perform(Deed::Wear(Chosen::new(&item)?)).await?;
+                    self.body().perform(Deed::Wear(Chosen::new(&item)?)).await?;
                 }
                 return Ok(());
             }
@@ -479,7 +479,7 @@ impl<'p, B: Body> Run<'p, B> {
             A::Shield(time) => Deed::Shield(self.time(time, frame).await?),
             A::UseHeldFor(time) => Deed::UseHeldFor(self.time(time, frame).await?),
         };
-        body.perform(deed).await
+        self.body().perform(deed).await
     }
 
     async fn tend(&self, item: &TendItem, targets: &Expr, frame: &Frame) -> Did {
@@ -512,7 +512,7 @@ impl<'p, B: Body> Run<'p, B> {
                 },
             };
             // One that can't be reached shouldn't keep the others waiting.
-            if let Err(reason) = self.body.perform(deed).await {
+            if let Err(reason) = self.body().perform(deed).await {
                 result = Err(reason);
             }
         }
@@ -520,18 +520,20 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     async fn kill(&self, target: &Entity, deadline: Instant) -> Did {
-        let body = self.body;
         let mut lost = 0;
         loop {
-            let gone = body.refresh(target.id).is_none()
-                || body.entity_health(target.id).is_some_and(|h| h <= 0.0);
+            let gone = self.body().refresh(target.id).is_none()
+                || self
+                    .body()
+                    .entity_health(target.id)
+                    .is_some_and(|h| h <= 0.0);
             if gone {
                 return Ok(());
             }
             if Instant::now() > deadline {
                 return Err("it is still alive".into());
             }
-            match body.attack(target).await {
+            match self.body().attack(target).await {
                 // It dodged or died just before.
                 Ok(()) => lost = 0,
                 Err(reason) if reason == "it is gone" => return Ok(()),
@@ -548,25 +550,24 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     async fn harvest(&self, target: &Expr, replant: bool, frame: &Frame) -> Did {
-        let body = self.body;
         let crops = self.eval(target, frame).await?.into_list();
         let mut harvested = 0;
         for crop in crops {
             let pos = block_pos(&crop)?;
-            let Some(name) = body.block_at(pos) else {
+            let Some(name) = self.body().block_at(pos) else {
                 continue;
             };
-            match body.block_is(pos, State::Ripe) {
+            match self.body().block_is(pos, State::Ripe) {
                 Some(true) => {}
                 Some(false) => continue,
                 None => return Err(format!("{} isn't a crop", words(&name))),
             }
-            body.mine(pos).await?;
+            self.body().mine(pos).await?;
             harvested += 1;
             if replant {
                 // The seeds drop first, unless the bot had some.
                 let seed = seed(&name);
-                if count(&body.inventory(), seed) == 0 {
+                if count(&self.body().inventory(), seed) == 0 {
                     self.collect(4.0).await?;
                 }
                 let deed = Deed::Place {
@@ -574,7 +575,7 @@ impl<'p, B: Body> Run<'p, B> {
                     spot: Spot::At,
                     pos,
                 };
-                body.perform(deed).await?;
+                self.body().perform(deed).await?;
             }
         }
         if harvested == 0 {
@@ -606,10 +607,14 @@ impl<'p, B: Body> Run<'p, B> {
             let mut reason = String::new();
             let mut still = Vec::new();
             for pos in left {
-                if !self.body.block_at(pos).is_some_and(|b| b.ends_with("air")) {
+                if !self
+                    .body()
+                    .block_at(pos)
+                    .is_some_and(|b| b.ends_with("air"))
+                {
                     continue;
                 }
-                if count(&self.body.inventory(), &item.name) == 0 {
+                if count(&self.body().inventory(), &item.name) == 0 {
                     return Err(format!("the bot ran out of {}", words(&item.name)));
                 }
                 let deed = Deed::Place {
@@ -617,7 +622,7 @@ impl<'p, B: Body> Run<'p, B> {
                     spot: Spot::At,
                     pos,
                 };
-                if let Err(e) = self.body.perform(deed).await {
+                if let Err(e) = self.body().perform(deed).await {
                     reason = e;
                     still.push(pos);
                 }
@@ -633,21 +638,25 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     pub(super) async fn act_value(&self, expr: &ActExpr, frame: &Frame) -> Did<Value> {
-        let body = self.body;
         Ok(match expr {
             ActExpr::Event(name) => match &frame.event {
                 Some(GameEvent::Act(happening)) => happening.value(name),
                 _ => Value::None,
             },
-            ActExpr::Attacker => body.attacker(),
-            ActExpr::DamageCause => body.damage_cause(),
+            ActExpr::Attacker => self.body().attacker(),
+            ActExpr::DamageCause => self.body().damage_cause(),
             ActExpr::Slot(slot) => {
                 let slot = own_slot(self.number(slot, frame).await?)?;
-                stack(body.stacks().into_iter().find(|s| s.slot == Some(slot)))
+                stack(
+                    self.body()
+                        .stacks()
+                        .into_iter()
+                        .find(|s| s.slot == Some(slot)),
+                )
             }
             ActExpr::ChestSlot(slot) => {
                 let slot = slot_number(self.number(slot, frame).await?)?;
-                let slots = body.chest_slots()?;
+                let slots = self.body().chest_slots()?;
                 let last = slots.len().saturating_sub(1);
                 stack(
                     slots
@@ -656,7 +665,7 @@ impl<'p, B: Body> Run<'p, B> {
                         .ok_or_else(|| format!("the slots here go from 0 to {last}"))?,
                 )
             }
-            ActExpr::EmptySlots => Value::Number(36.0 - body.stacks().len() as f64),
+            ActExpr::EmptySlots => Value::Number(36.0 - self.body().stacks().len() as f64),
             ActExpr::Line(number, sign) => {
                 let number = self.number(number, frame).await?;
                 let lines = self.sign(&self.eval(sign, frame).await?);
@@ -679,9 +688,9 @@ impl<'p, B: Body> Run<'p, B> {
                 }
                 .filter(|n| names::is_block(n))
                 .ok_or_else(|| missing(&block, "a block"))?;
-                stack(body.best_tool(&name))
+                stack(self.body().best_tool(&name))
             }
-            ActExpr::BestWeapon => stack(body.best_weapon()),
+            ActExpr::BestWeapon => stack(self.body().best_weapon()),
         })
     }
 
@@ -690,7 +699,7 @@ impl<'p, B: Body> Run<'p, B> {
         let Value::Stack(wanted) = value else {
             return None;
         };
-        let stacks = self.body.stacks();
+        let stacks = self.body().stacks();
         let there = stacks.iter().find(|s| s.slot == wanted.slot)?;
         (there.name == wanted.name && there.count == wanted.count)
             .then_some(there.slot)
@@ -700,7 +709,7 @@ impl<'p, B: Body> Run<'p, B> {
     fn sign(&self, value: &Value) -> Vec<String> {
         block_pos(value)
             .ok()
-            .and_then(|pos| self.body.sign(pos))
+            .and_then(|pos| self.body().sign(pos))
             .unwrap_or_default()
     }
 
@@ -708,17 +717,17 @@ impl<'p, B: Body> Run<'p, B> {
     fn id_of(&self, value: &Value) -> Option<i32> {
         match value {
             Value::Entity(e) => Some(e.id),
-            Value::Text(name) => self.body.find_player(name).map(|e| e.id),
+            Value::Text(name) => self.body().find_player(name).map(|e| e.id),
             _ => None,
         }
     }
 
     pub(super) fn ours_of_bot(&self, prop: ActProp) -> Value {
         use ActProp as P;
-        let body = self.body;
         match prop {
             P::Effects => texts(
-                body.effects()
+                self.body()
+                    .effects()
                     .into_iter()
                     .map(|(name, level, _)| format!("{} {level}", words(&name))),
             ),
@@ -730,21 +739,21 @@ impl<'p, B: Body> Run<'p, B> {
             | P::Air
             | P::ArmourPoints
             | P::Target
-            | P::GameMode => body.stat(prop),
+            | P::GameMode => self.body().stat(prop),
             P::Worn(_) | P::Armour | P::OffHand => self.worn(None, prop),
-            P::Vehicle | P::Passengers | P::CustomName => body.trait_of(None, prop),
+            P::Vehicle | P::Passengers | P::CustomName => self.body().trait_of(None, prop),
             _ => Value::None,
         }
     }
 
     fn worn(&self, who: Option<i32>, prop: ActProp) -> Value {
         match prop {
-            ActProp::Worn(gear) => stack(self.body.worn(who, gear)),
-            ActProp::OffHand => stack(self.body.worn(who, Gear::OffHand)),
+            ActProp::Worn(gear) => stack(self.body().worn(who, gear)),
+            ActProp::OffHand => stack(self.body().worn(who, Gear::OffHand)),
             _ => stacks(
                 [Gear::Head, Gear::Chest, Gear::Legs, Gear::Feet]
                     .into_iter()
-                    .filter_map(|gear| self.body.worn(who, gear)),
+                    .filter_map(|gear| self.body().worn(who, gear)),
             ),
         }
     }
@@ -785,16 +794,16 @@ impl<'p, B: Body> Run<'p, B> {
         match prop {
             P::Worn(_) | P::Armour | P::OffHand => self.worn(Some(id), prop),
             P::Vehicle | P::Passengers | P::CustomName | P::Owner => {
-                self.body.trait_of(Some(id), prop)
+                self.body().trait_of(Some(id), prop)
             }
             _ => Value::None,
         }
     }
 
     pub(super) async fn act_cond(&self, cond: &ActCond, frame: &Frame) -> Did<bool> {
-        let body = self.body;
         Ok(match cond {
-            ActCond::HasEffect(name) => body
+            ActCond::HasEffect(name) => self
+                .body()
                 .effects()
                 .iter()
                 .any(|(effect, ..)| name.as_ref().is_none_or(|n| n == effect)),
@@ -812,7 +821,7 @@ impl<'p, B: Body> Run<'p, B> {
                 let item = item_name(&self.eval(item, frame).await?)?;
                 [Gear::Head, Gear::Chest, Gear::Legs, Gear::Feet]
                     .into_iter()
-                    .filter_map(|gear| body.worn(who, gear))
+                    .filter_map(|gear| self.body().worn(who, gear))
                     .any(|s| groups::fits(&s.name, &item))
             }
             ActCond::Holding {
@@ -825,14 +834,15 @@ impl<'p, B: Body> Run<'p, B> {
                 };
                 let item = item_name(&self.eval(item, frame).await?)?;
                 let gear = if *off_hand { Gear::OffHand } else { Gear::Hand };
-                body.worn(who, gear)
+                self.body()
+                    .worn(who, gear)
                     .is_some_and(|s| groups::fits(&s.name, &item))
             }
             ActCond::Is(who, state) => {
                 if matches!(who, Expr::Bot) {
                     return Ok(match state {
                         State::Player => true,
-                        state => body.is(None, *state),
+                        state => self.body().is(None, *state),
                     });
                 }
                 let value = self.eval(who, frame).await?;
@@ -843,7 +853,7 @@ impl<'p, B: Body> Run<'p, B> {
                         let Ok(pos) = block_pos(&value) else {
                             return Ok(false);
                         };
-                        body.block_is(pos, *state).unwrap_or(false)
+                        self.body().block_is(pos, *state).unwrap_or(false)
                     }
                     State::Hostile => match &value {
                         Value::Entity(e) => names::is_monster(&e.kind),
@@ -855,7 +865,7 @@ impl<'p, B: Body> Run<'p, B> {
                     },
                     state => self
                         .id_of(&value)
-                        .is_some_and(|id| body.is(Some(id), *state)),
+                        .is_some_and(|id| self.body().is(Some(id), *state)),
                 }
             }
         })

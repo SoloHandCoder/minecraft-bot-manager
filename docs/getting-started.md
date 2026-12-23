@@ -32,8 +32,28 @@ Choose a script on the bot's page and press **Run**. These come with the app:
 | Guard | Fights monsters and eats when hungry |
 | Chat commands | Lets players you choose give orders in chat |
 
-Open **Scripts** to change them or write your own. [Scripting](scripting.md)
-explains everything a script can do.
+Open **Scripts** to change them or write your own. There you also choose if a script
+runs on every bot or once for all of them, and if it starts by itself.
+[Scripting](scripting.md) explains everything a script can do.
+
+## Use the console
+
+**Console** shows what all your bots do, and you can type in it:
+
+| Line | What it does |
+| --- | --- |
+| `connect`, `disconnect` | Every bot, or the one chosen above |
+| `run Guard`, `stop Guard`, `stop` | Starts a script, stops it, or stops all |
+| `say hello`, `/home` | Chats or runs a command as the bot |
+| `bots`, `scripts`, `help` | Lists them |
+
+Anything else goes to your scripts, to `on console message:`.
+
+## Updates
+
+The app looks for a new version when it opens and installs it, unless a bot is online.
+You can turn that off, or look for one yourself, in **Settings**. Version 0.1.2 and
+older can't do this: download the newest version once by hand.
 
 ## If something goes wrong
 

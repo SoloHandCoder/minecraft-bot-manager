@@ -1,8 +1,9 @@
 # Minecraft Bot Manager
 
 A desktop app for running several Minecraft bots at once. Send them to servers,
-watch their chat, health and inventory, and write scripts in plain English for jobs
-such as finding blocks, picking up items or trading with villagers.
+watch their chat, health and inventory, give orders in a console, and write scripts in
+plain English for jobs such as finding blocks, picking up items or trading with
+villagers. A script can run on each bot, or once for all of them.
 
 ```sk
 on chat:
@@ -21,13 +22,19 @@ own or that allow them.
 
 ## Get the app
 
-Installers for Windows, macOS and Linux are made on GitHub:
+[Download it for Windows, macOS or Linux](https://solohandcoder.github.io/minecraft-bot-manager/download.html).
 
-- **To try it:** open **Actions**, choose **Build app** and press **Run workflow**.
+The installers are made on GitHub:
+
+- **To try a change:** open **Actions**, choose **Build app** and press **Run workflow**.
   The finished run's page has the installers.
 - **To publish a version:** raise `version` in `src-tauri/tauri.conf.json` on `main`.
   GitHub then builds the installers, makes the tag and publishes the release, which
   is where the website's download buttons lead.
+
+The app updates itself with files signed by the key in the repository secret
+`TAURI_SIGNING_PRIVATE_KEY`. Without that secret the installers are still made, but
+the app won't find the update.
 
 To run it from source, install [Rust](https://rustup.rs),
 [Node.js](https://nodejs.org) 22 or later, and
@@ -45,13 +52,7 @@ The first build takes several minutes. `npm run tauri build` makes an installer.
 `site/` turns the files in `docs/` into a website. `npm run site` builds it into
 `site/dist`.
 
-It isn't published while this repository is private. To publish it:
-
-1. Make the repository public.
-2. Under **Settings**, **Pages**, set **Source** to **GitHub Actions**.
-3. Under **Actions**, choose **Publish website** and press **Run workflow**.
-
-After that it updates by itself whenever `docs/` or `site/` changes on `main`.
+It is at <https://solohandcoder.github.io/minecraft-bot-manager/> and updates by itself whenever `docs/` or `site/` changes on `main`.
 
 ## How it is built
 

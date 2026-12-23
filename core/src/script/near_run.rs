@@ -73,7 +73,7 @@ fn found_block(found: FoundBlock) -> Value {
     }
 }
 
-impl<'p, B: Body> Run<'p, B> {
+impl<'p, W: Team> Run<'p, W> {
     pub(super) fn near<'a>(
         &'a self,
         expr: &'a NearExpr,
@@ -158,7 +158,7 @@ impl<'p, B: Body> Run<'p, B> {
     async fn sorted(&self, list: List, order: &Order, frame: &Frame) -> Did<List> {
         let from = match &order.from {
             Some(from) => self.eval(from, frame).await?,
-            None => self.body.position().map_or(Value::None, Value::Place),
+            None => self.body().position().map_or(Value::None, Value::Place),
         };
         let mut keyed: Vec<(Option<f64>, String, (String, Value))> = list
             .into_iter()
@@ -191,7 +191,7 @@ impl<'p, B: Body> Run<'p, B> {
     async fn area(&self, search: &Search, frame: &Frame) -> Did<Option<Area>> {
         let mut not = Value::None;
         let from = match &search.center {
-            None | Some(Expr::Bot) => self.body.position(),
+            None | Some(Expr::Bot) => self.body().position(),
             Some(center) => {
                 let center = self.target(center, frame).await?;
                 let from = self.place_now(&center);
@@ -329,7 +329,7 @@ impl<'p, B: Body> Run<'p, B> {
                 }
             }
         };
-        let all = |wanted: Wanted| self.body.find_entities(wanted, f64::INFINITY);
+        let all = |wanted: Wanted| self.body().find_entities(wanted, f64::INFINITY);
         for kind in &search.kinds {
             match kind {
                 Kind::Blocks(kinds) => blocks.push(kinds.clone()),
@@ -381,7 +381,7 @@ impl<'p, B: Body> Run<'p, B> {
             }
             let spots = blocks == [BlockKinds::Spot];
             let kinds: Vec<&BlockKinds> = blocks.iter().collect();
-            let mut list = self.body.search_blocks(&BlockSearch {
+            let mut list = self.body().search_blocks(&BlockSearch {
                 kinds: &kinds,
                 from: area.from,
                 range,
@@ -411,7 +411,7 @@ impl<'p, B: Body> Run<'p, B> {
 
     /// The blocks that touch each other, corners too, starting from one.
     async fn connected(&self, how: Connected, start: [i32; 3]) -> Vec<Value> {
-        let Some(first) = self.body.block_at(start) else {
+        let Some(first) = self.body().block_at(start) else {
             return vec![];
         };
         let tree = how == Connected::Tree;
@@ -444,7 +444,7 @@ impl<'p, B: Body> Run<'p, B> {
                 if (tree && away > 8) || !seen.insert(pos) {
                     continue;
                 }
-                if let Some(name) = self.body.block_at(pos)
+                if let Some(name) = self.body().block_at(pos)
                     && belongs(&name)
                     && found.len() < CONNECTED_LIMIT
                 {
@@ -489,10 +489,10 @@ impl<'p, B: Body> Run<'p, B> {
                 NearCond::LooksAt(who, at) => {
                     let who = self.entity(who, frame).await?;
                     if matches!(at, Expr::Bot) {
-                        return Ok(self.body.looks_at(who.id, None));
+                        return Ok(self.body().looks_at(who.id, None));
                     }
                     let at = self.target(at, frame).await?;
-                    self.body.looks_at(who.id, Some(&at))
+                    self.body().looks_at(who.id, Some(&at))
                 }
                 NearCond::IsA(what, kinds) => {
                     let what = self.eval(what, frame).await?;
@@ -516,11 +516,11 @@ impl<'p, B: Body> Run<'p, B> {
     fn is_seen(&self, what: &Value) -> bool {
         match what {
             Value::List(list) => !list.is_empty() && list.iter().all(|v| self.is_seen(v)),
-            Value::Text(name) => match self.body.find_player(name) {
-                Some(player) => self.body.sees(&Value::Entity(Box::new(player))),
+            Value::Text(name) => match self.body().find_player(name) {
+                Some(player) => self.body().sees(&Value::Entity(Box::new(player))),
                 None => false,
             },
-            what => self.body.sees(what),
+            what => self.body().sees(what),
         }
     }
 
@@ -529,7 +529,7 @@ impl<'p, B: Body> Run<'p, B> {
             (Value::Entity(e), kind) => is_a(kind, &e.kind),
             // A name is a player's as long as the bot sees one called that.
             (Value::Text(name), Kind::Known(Find::Entity(Some(kind)))) => {
-                kind == "player" && self.body.find_player(name).is_some()
+                kind == "player" && self.body().find_player(name).is_some()
             }
             (Value::Kind(name), Kind::Blocks(BlockKinds::Named(names))) => names.contains(name),
             (Value::Kind(name), kind) => is_a(kind, name),
@@ -538,7 +538,7 @@ impl<'p, B: Body> Run<'p, B> {
             }
             (Value::Block { pos, name }, Kind::Blocks(BlockKinds::Ripe(_))) => {
                 let kinds = BlockKinds::Ripe(vec![name.clone()]);
-                let found = self.body.search_blocks(&BlockSearch {
+                let found = self.body().search_blocks(&BlockSearch {
                     kinds: &[&kinds],
                     from: pos.map(|n| f64::from(n) + 0.5),
                     range: 0.0,

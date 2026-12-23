@@ -14,6 +14,21 @@ fn data(expr: DataExpr) -> Expr {
     Expr::Data(Box::new(expr))
 }
 
+/// A part of a text. In `word 2 of {_text} parsed as integer` it's the word
+/// that is parsed, not the whole text.
+fn part(text: Expr, part: impl FnOnce(Expr) -> DataExpr) -> Expr {
+    match text {
+        Expr::Data(inner) => match *inner {
+            DataExpr::ParsedAs(text, kind) => data(DataExpr::ParsedAs(data(part(text)), kind)),
+            DataExpr::ParsedWith(text, pattern) => {
+                data(DataExpr::ParsedWith(data(part(text)), pattern))
+            }
+            other => data(part(data(other))),
+        },
+        text => data(part(text)),
+    }
+}
+
 fn number(n: f64) -> Expr {
     Expr::Const(Value::Number(n))
 }
@@ -433,7 +448,7 @@ impl Scope {
         })
     }
 
-    fn section(&mut self, is_loop: bool, children: &[Block]) -> Parsed<Vec<Line>> {
+    pub(super) fn section(&mut self, is_loop: bool, children: &[Block]) -> Parsed<Vec<Line>> {
         self.sections.push(is_loop);
         let body = self.body(children);
         self.sections.pop();
@@ -880,12 +895,15 @@ impl Scope {
         }
         if line.one_of(&["word", "words"]) {
             line.expect(&["of", "in"])?;
-            let words = data(DataExpr::Words(self.owned(line)?));
-            return Ok(Some(data(DataExpr::Elements(which, words))));
+            return Ok(Some(part(self.owned(line)?, |text| {
+                DataExpr::Elements(which, data(DataExpr::Words(text)))
+            })));
         }
         if line.one_of(&["character", "characters"]) {
             line.expect(&["of", "in"])?;
-            return Ok(Some(data(DataExpr::Characters(which, self.owned(line)?))));
+            return Ok(Some(part(self.owned(line)?, |text| {
+                DataExpr::Characters(which, text)
+            })));
         }
         if line.one_of(&["argument", "arguments", "arg", "args"]) {
             return self.args(Some(which), line).map(Some);
@@ -897,11 +915,13 @@ impl Scope {
     /// Of a text if one is given, or else of the command.
     fn args(&mut self, which: Option<Which>, line: &mut Phrase) -> Parsed<Expr> {
         if line.word("of") {
-            let words = data(DataExpr::Words(self.owned(line)?));
-            return Ok(match which {
-                Some(which) => data(DataExpr::Elements(which, words)),
-                None => words,
-            });
+            return Ok(part(self.owned(line)?, |text| {
+                let words = DataExpr::Words(text);
+                match which {
+                    Some(which) => DataExpr::Elements(which, data(words)),
+                    None => words,
+                }
+            }));
         }
         if self.command.is_none() {
             return Err(
@@ -956,7 +976,7 @@ impl Scope {
     }
 
     /// Limits how far values can stand inside each other.
-    fn deeper<T>(&mut self, read: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
+    pub(super) fn deeper<T>(&mut self, read: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
         self.depth += 1;
         self.steps += 1;
         let result = if self.depth > TOO_DEEP || self.steps > TOO_MANY_STEPS {
@@ -989,7 +1009,7 @@ impl Scope {
         }
         if line.word("words") {
             line.expect(&["of", "in"])?;
-            return some(D::Words(self.owned(line)?));
+            return Ok(Some(part(self.owned(line)?, D::Words)));
         }
         if let Some(found) =
             self.position_words(if all { Which::All } else { Which::First }, line)?
@@ -1182,10 +1202,9 @@ impl Scope {
         }
         line.expect(&["of", "in"])?;
         let text = self.owned(line)?;
-        Ok(data(if word == "word" {
-            DataExpr::Elements(which, data(DataExpr::Words(text)))
-        } else {
-            DataExpr::Characters(which, text)
+        Ok(part(text, |text| match word {
+            "word" => DataExpr::Elements(which, data(DataExpr::Words(text))),
+            _ => DataExpr::Characters(which, text),
         }))
     }
 
@@ -1735,6 +1754,8 @@ mod tests {
             format!("print {}1", "sorted ".repeat(1900)),
             format!("print {}1", "1 if 1 is ".repeat(600)),
             format!("print {}1", "index of ".repeat(900)),
+            format!("{}jump", "make all bots ".repeat(20_000)),
+            format!("print {}\"a\"", "bot named ".repeat(20_000)),
             format!("print {}1", "whether (".repeat(30)),
             format!("if {}1{} + 1", "(whether ".repeat(35), ")".repeat(35)),
         ] {

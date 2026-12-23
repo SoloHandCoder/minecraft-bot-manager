@@ -4,6 +4,7 @@
 use std::{
     cell::{Cell, RefCell},
     future::Future,
+    ops::Deref,
     pin::Pin,
     rc::Rc,
     sync::Arc,
@@ -11,7 +12,10 @@ use std::{
 };
 
 use futures::{StreamExt, stream::FuturesUnordered};
-use tokio::time::{sleep, timeout};
+use tokio::{
+    sync::Notify,
+    time::{sleep, timeout},
+};
 
 use super::{
     act_ast::*,
@@ -20,6 +24,7 @@ use super::{
     item::Stack,
     names,
     near::{BlockSearch, FoundBlock},
+    team::{Said, Team, Who},
     value::{Entity, Trade, Value},
     vars::{LIST_LIMIT, List, TOO_LONG, Variables, Vars},
 };
@@ -37,6 +42,10 @@ mod data_run;
 use data_run::{Turn, after_if, after_turn, index_value, numbered};
 #[path = "near_run.rs"]
 mod near_run;
+#[path = "team_run.rs"]
+mod team_run;
+
+use team_run::Seat;
 
 /// Why something in the game couldn't be done, in words for the script writer.
 pub type Did<T = ()> = Result<T, String>;
@@ -44,12 +53,20 @@ pub type Did<T = ()> = Result<T, String>;
 /// Something that happened to the bot.
 #[derive(Clone, Debug)]
 pub enum GameEvent {
-    Chat { sender: String, message: String },
+    Chat {
+        sender: String,
+        message: String,
+    },
     Death,
     Damage(f32),
     PlayerJoin(String),
     PlayerQuit(String),
     Act(Arc<Happening>),
+    /// Something typed in the console.
+    Said(String),
+    /// A bot of ours came online or left. Only for scripts for all bots.
+    BotJoined,
+    BotLeft(Who),
 }
 
 pub enum Wanted<'a> {
@@ -69,7 +86,6 @@ pub struct Walk {
 /// What a script can do with a bot.
 #[allow(async_fn_in_trait)] // Scripts run on one thread, so `Send` isn't needed.
 pub trait Body: ActBody + MoveBody {
-    fn log(&self, text: String);
     /// The next thing that happens, or `None` once the bot has left.
     async fn next_event(&self) -> Option<GameEvent>;
 
@@ -158,6 +174,8 @@ type Later<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 struct Frame {
     vars: RefCell<Vars>,
     event: Option<GameEvent>,
+    /// The bot it happened to.
+    bot: Option<Who>,
     loops: RefCell<Vec<Turn>>,
     /// What was written after a command.
     args: RefCell<Vec<Value>>,
@@ -176,6 +194,7 @@ impl Frame {
         Self {
             vars: Default::default(),
             event,
+            bot: None,
             loops: Default::default(),
             args: Default::default(),
             failure: Default::default(),
@@ -187,76 +206,61 @@ impl Frame {
     }
 }
 
-struct Run<'p, B> {
+struct Run<'p, W: Team> {
     program: &'p Program,
-    body: &'p B,
+    team: &'p W,
+    /// The bots that were used so far and are still here.
+    seats: RefCell<Vec<Seat<W::Bot>>>,
+    current: RefCell<Option<Seat<W::Bot>>>,
     globals: Arc<Variables>,
     /// Those for names with a `%...%` in them.
     defaults: RefCell<Vec<(&'p DefaultName, Value)>>,
     steps: Cell<u32>,
     /// The last failure written to the log, to not repeat it in a loop.
     logged: RefCell<(usize, String)>,
-    moves: Moves,
+    /// Walks that wait to begin while the script goes on.
+    walks: RefCell<Vec<(Seat<W::Bot>, BackgroundWalk)>>,
+    walk_added: Notify,
+}
+
+/// Something that a script may react to.
+enum Heard<B> {
+    Event(Seat<B>, Option<GameEvent>),
+    Said(Said),
+    BotsChanged,
 }
 
 /// Runs a script to its end. One that reacts to events ends only when a line
-/// says so or the bot leaves.
-pub async fn run<B: Body>(program: &Program, body: &B, variables: &Arc<Variables>) {
+/// says so or its bot leaves.
+pub async fn run<W: Team>(program: &Program, team: &W, variables: &Arc<Variables>) {
     let run = &Run {
         program,
-        body,
+        team,
+        seats: Default::default(),
+        current: Default::default(),
         globals: variables.clone(),
         defaults: Default::default(),
         steps: Cell::new(0),
         logged: Default::default(),
-        moves: Default::default(),
+        walks: Default::default(),
+        walk_added: Notify::new(),
     };
-    run.set_defaults().await;
-    let mut running: FuturesUnordered<Later<bool>> = FuturesUnordered::new();
-    let mut waits_for_events = false;
-    body.listen(program.triggers.iter().fold(0, |all, t| match t.event {
-        Event::Act(event) => all | event.bit(),
-        _ => all,
-    }));
-    for trigger in &program.triggers {
-        match trigger.event {
-            Event::Start => running.push(Box::pin(run.trigger(trigger, None))),
-            Event::Every(seconds) => running.push(Box::pin(async move {
-                loop {
-                    if run.trigger(trigger, None).await {
-                        return true;
-                    }
-                    sleep(Duration::from_secs_f64(seconds)).await;
-                }
-            })),
-            Event::Act(event) if event.is_checked_for() => {
-                running.push(Box::pin(run.look_out(trigger, event)));
-            }
-            _ => waits_for_events = true,
+    let mut changes = team.changes();
+    let forget = async {
+        while changes.changed().await.is_ok() {
+            run.forget_bots();
         }
+        std::future::pending().await
+    };
+    tokio::select! {
+        () = run.all() => {}
+        () = forget => {}
     }
-    loop {
-        for walk in run.moves.waiting() {
-            running.push(Box::pin(run.walk_there(walk)));
-        }
-        tokio::select! {
-            () = run.moves.added(), if !running.is_empty() => {}
-            Some(stop_script) = running.next() => {
-                if stop_script {
-                    return;
-                }
-            }
-            event = body.next_event(), if waits_for_events => {
-                let Some(event) = event else { return };
-                for trigger in &program.triggers {
-                    if run.wants(trigger, &event) && running.len() < BUSY_LIMIT {
-                        running.push(Box::pin(run.trigger(trigger, Some(event.clone()))));
-                    }
-                }
-            }
-            else => return,
-        }
-    }
+}
+
+async fn next_event<B: Clone + Deref<Target: Body>>(seat: Seat<B>) -> Heard<B> {
+    let event = seat.body.next_event().await;
+    Heard::Event(seat, event)
 }
 
 fn matches(trigger: &Trigger, event: &GameEvent) -> bool {
@@ -271,6 +275,9 @@ fn matches(trigger: &Trigger, event: &GameEvent) -> bool {
             | (Event::Damage, GameEvent::Damage(_))
             | (Event::PlayerJoin, GameEvent::PlayerJoin(_))
             | (Event::PlayerQuit, GameEvent::PlayerQuit(_))
+            | (Event::Console, GameEvent::Said(_))
+            | (Event::BotJoined, GameEvent::BotJoined)
+            | (Event::BotLeft, GameEvent::BotLeft(_))
     )
 }
 
@@ -323,13 +330,197 @@ fn item_count(value: &Value) -> i32 {
     }
 }
 
-impl<'p, B: Body> Run<'p, B> {
+impl<'p, W: Team> Run<'p, W> {
+    /// Everything the script does, until it is done.
+    async fn all(&self) {
+        let triggers = &self.program.triggers;
+        let own = match self.team.own() {
+            None => None,
+            Some(id) => match self.seat(&id) {
+                None => return,
+                own => own,
+            },
+        };
+        let defaults = self.guard(async {
+            self.set_defaults().await;
+            Ok(())
+        });
+        if let Some(Err(e)) = self.within(own.clone(), defaults).await {
+            self.team.log(e);
+        }
+
+        let any = |wanted: fn(Event) -> bool| triggers.iter().any(|t| wanted(t.event));
+        let console = any(|e| e == Event::Console);
+        let commands = any(|e| matches!(e, Event::Command(_)));
+        self.team.ears().listen(console, commands);
+        let from_game = any(|e| {
+            !matches!(e, Event::Start | Event::Every(_) | Event::Console)
+                && !matches!(e, Event::Act(event) if event.is_checked_for())
+        });
+        let from_bots = from_game || any(|e| matches!(e, Event::Act(_)));
+
+        let mut running: FuturesUnordered<Later<bool>> = FuturesUnordered::new();
+        let mut hearing: FuturesUnordered<Later<Heard<W::Bot>>> = FuturesUnordered::new();
+        for trigger in triggers {
+            let seat = own.clone();
+            match trigger.event {
+                Event::Start => running.push(Box::pin(self.trigger_as(seat, trigger, None))),
+                Event::Every(seconds) => running.push(Box::pin(async move {
+                    loop {
+                        if self.trigger_as(seat.clone(), trigger, None).await {
+                            return true;
+                        }
+                        sleep(Duration::from_secs_f64(seconds)).await;
+                    }
+                })),
+                _ => {}
+            }
+        }
+        if console || commands {
+            hearing.push(Box::pin(self.next_said()));
+        }
+        // The bots whose events this script gets.
+        let mut heard: Vec<Seat<W::Bot>> = Vec::new();
+        let mut changes = self.team.changes();
+        let mut first = true;
+        let mut look_around = from_bots;
+        loop {
+            if std::mem::take(&mut look_around) {
+                heard.retain(|seat| {
+                    let here = !seat.left.is_cancelled();
+                    if !here {
+                        let event = GameEvent::BotLeft(seat.who.clone());
+                        self.react(&running, None, &event);
+                    }
+                    here
+                });
+                let new = match &own {
+                    Some(own) => vec![own.clone()],
+                    None => {
+                        let bots = self.team.bots().into_iter();
+                        bots.filter(|b| heard.iter().all(|s| s.who.id != b.id))
+                            .filter_map(|b| self.seat(&b.id))
+                            .collect()
+                    }
+                };
+                for seat in new {
+                    self.meet(&seat, &running);
+                    if from_game {
+                        hearing.push(Box::pin(next_event(seat.clone())));
+                    }
+                    if own.is_none() && !first {
+                        self.react(&running, Some(&seat), &GameEvent::BotJoined);
+                    }
+                    heard.push(seat);
+                }
+                first = false;
+                if own.is_none() {
+                    let mut changes = changes.clone();
+                    hearing.push(Box::pin(async move {
+                        let _ = changes.changed().await;
+                        Heard::BotsChanged
+                    }));
+                }
+            }
+            for (seat, walk) in self.walks.take() {
+                running.push(Box::pin(async move {
+                    self.within(Some(seat), self.walk_there(walk)).await;
+                    false
+                }));
+            }
+            tokio::select! {
+                () = self.walk_added.notified(), if !running.is_empty() => {}
+                Some(stop_script) = running.next() => {
+                    if stop_script {
+                        return;
+                    }
+                }
+                Some(what) = hearing.next() => match what {
+                    Heard::Event(seat, Some(event)) => {
+                        self.react(&running, Some(&seat), &event);
+                        hearing.push(Box::pin(next_event(seat)));
+                    }
+                    Heard::Event(_, None) if own.is_some() => return,
+                    Heard::Event(_, None) => {}
+                    Heard::Said(said) => {
+                        hearing.push(Box::pin(self.next_said()));
+                        let seat = match &said.bot {
+                            Some(id) => self.seat(id),
+                            None => own.clone(),
+                        };
+                        self.react(&running, seat.as_ref(), &GameEvent::Said(said.text));
+                    }
+                    Heard::BotsChanged => {
+                        changes.mark_unchanged();
+                        look_around = true;
+                    }
+                },
+                else => return,
+            }
+        }
+    }
+
+    async fn next_said(&self) -> Heard<W::Bot> {
+        Heard::Said(self.team.said().await)
+    }
+
+    /// Begins to watch what happens around a bot.
+    fn meet<'a>(&'a self, seat: &Seat<W::Bot>, running: &FuturesUnordered<Later<'a, bool>>) {
+        let triggers = &self.program.triggers;
+        seat.body
+            .listen(triggers.iter().fold(0, |all, t| match t.event {
+                Event::Act(event) => all | event.bit(),
+                _ => all,
+            }));
+        for trigger in triggers {
+            if let Event::Act(event) = trigger.event
+                && event.is_checked_for()
+            {
+                let seat = seat.clone();
+                running.push(Box::pin(async move {
+                    let work = self.look_out(trigger, event);
+                    self.within(Some(seat), work).await.unwrap_or(false)
+                }));
+            }
+        }
+    }
+
+    /// Runs the triggers that are for this event.
+    fn react<'a>(
+        &'a self,
+        running: &FuturesUnordered<Later<'a, bool>>,
+        seat: Option<&Seat<W::Bot>>,
+        event: &GameEvent,
+    ) {
+        for trigger in &self.program.triggers {
+            if self.wants(trigger, event) && running.len() < BUSY_LIMIT + self.seats.borrow().len()
+            {
+                let (seat, event) = (seat.cloned(), Some(event.clone()));
+                running.push(Box::pin(self.trigger_as(seat, trigger, event)));
+            }
+        }
+    }
+
+    async fn trigger_as(
+        &self,
+        seat: Option<Seat<W::Bot>>,
+        trigger: &'p Trigger,
+        event: Option<GameEvent>,
+    ) -> bool {
+        let work = self.trigger(trigger, event);
+        self.within(seat, work).await.unwrap_or(false)
+    }
+
     /// Returns true if the whole script should stop.
     async fn trigger(&self, trigger: &'p Trigger, event: Option<GameEvent>) -> bool {
-        let frame = Frame::new(event, 0);
+        let mut frame = Frame::new(event, 0);
+        frame.bot = match &frame.event {
+            Some(GameEvent::BotLeft(who)) => Some(who.clone()),
+            _ => self.seat_now().map(|s| s.who),
+        };
         if let Event::Command(command) = trigger.event {
             let line = match &frame.event {
-                Some(GameEvent::Chat { message, .. }) => message,
+                Some(GameEvent::Chat { message, .. } | GameEvent::Said(message)) => message,
                 _ => return false,
             };
             if !self.prepare_command(command, line, &frame).await {
@@ -353,7 +544,7 @@ impl<'p, B: Body> Run<'p, B> {
             for line in lines {
                 self.breathe().await;
                 frame.line.set(line.number);
-                match self.line(&line.kind, frame).await {
+                match self.guard(self.line(&line.kind, frame)).await {
                     Ok(Flow::Next) => {}
                     Ok(flow) => return flow,
                     Err(reason) => {
@@ -372,7 +563,7 @@ impl<'p, B: Body> Run<'p, B> {
         if *logged != (line, reason.clone()) {
             let script = frame.script.as_ref();
             let of = script.map_or(String::new(), |s| format!(" of \"{s}\""));
-            self.body.log(format!("Line {line}{of}: {reason}"));
+            self.team.log(format!("Line {line}{of}: {reason}"));
             *logged = (line, reason.clone());
         }
         *frame.failure.borrow_mut() = Some(reason);
@@ -436,6 +627,7 @@ impl<'p, B: Body> Run<'p, B> {
             S::Continue(sections) => return Ok(Flow::Continue(*sections)),
             S::Stop => return Ok(Flow::Stop),
             S::StopScript => return Ok(Flow::StopScript),
+            S::Team(line) => return self.team_line(line, frame).await,
             S::Return(value) => {
                 let value = match value {
                     Some(value) => self.eval(value, frame).await?,
@@ -461,7 +653,7 @@ impl<'p, B: Body> Run<'p, B> {
             S::Data(statement) => return self.data_statement(statement, frame).await,
             S::Print(value) => {
                 let text = self.eval(value, frame).await?.to_string();
-                self.body.log(text);
+                self.team.log(text);
                 return Ok(Flow::Next);
             }
             S::Wait(time) => {
@@ -490,11 +682,10 @@ impl<'p, B: Body> Run<'p, B> {
 
     async fn act(&self, action: &Statement, frame: &Frame) -> Did {
         use Statement as S;
-        let body = self.body;
         match action {
             S::Say(text) => {
                 let text = self.eval(text, frame).await?.to_string();
-                body.say(&text).await
+                self.body().say(&text).await
             }
             S::Whisper(text, to) => {
                 let text = self.eval(text, frame).await?;
@@ -502,7 +693,7 @@ impl<'p, B: Body> Run<'p, B> {
                 if !to.is_set() {
                     return Err("there is nobody to send this to".into());
                 }
-                body.say(&format!("/msg {to} {text}")).await
+                self.body().say(&format!("/msg {to} {text}")).await
             }
             S::WaitUntil(condition, limit) => {
                 let limit = match limit {
@@ -539,7 +730,7 @@ impl<'p, B: Body> Run<'p, B> {
                     dig: *dig,
                     limit,
                 };
-                body.go_to(&target, walk).await?;
+                self.body().go_to(&target, walk).await?;
                 self.arrived();
                 Ok(())
             }
@@ -554,19 +745,19 @@ impl<'p, B: Body> Run<'p, B> {
                     Some(time) => span(&self.eval(time, frame).await?)?,
                     None => Duration::from_secs(86_400 * 365),
                 };
-                body.follow(&target, distance.max(1.0), time).await
+                self.body().follow(&target, distance.max(1.0), time).await
             }
             S::StopMoving => {
                 self.halt().await;
                 Ok(())
             }
             S::Jump => {
-                body.jump();
+                self.body().jump();
                 Ok(())
             }
             S::LookAt(target) => {
                 let target = self.target(target, frame).await?;
-                body.look_at(&target).await
+                self.body().look_at(&target).await
             }
             S::Mine(target) => {
                 let blocks = self.eval(target, frame).await?.into_list();
@@ -574,17 +765,17 @@ impl<'p, B: Body> Run<'p, B> {
                     return Err("found nothing to break".into());
                 }
                 for block in blocks {
-                    body.mine(block_pos(&block)?).await?;
+                    self.body().mine(block_pos(&block)?).await?;
                 }
                 Ok(())
             }
             S::Use(target) => {
                 let target = self.target(target, frame).await?;
-                body.use_on(&target).await
+                self.body().use_on(&target).await
             }
             S::Attack(target) => {
                 let target = self.entity(target, frame).await?;
-                body.attack(&target).await
+                self.body().attack(&target).await
             }
             S::Collect(range) => {
                 let range = self.optional_number(range, frame).await?.unwrap_or(16.0);
@@ -595,24 +786,25 @@ impl<'p, B: Body> Run<'p, B> {
                 if let Value::Stack(stack) = &item
                     && stack.slot.is_some()
                 {
-                    return body.perform(Deed::Hold(Chosen::new(&item)?)).await;
+                    return self.body().perform(Deed::Hold(Chosen::new(&item)?)).await;
                 }
-                body.hold(&item_name(&item)?).await
+                self.body().hold(&item_name(&item)?).await
             }
             S::Eat(item) => {
                 let item = item_name(&self.eval(item, frame).await?)?;
-                body.hold(&item).await?;
-                body.use_held(Duration::from_millis(1800)).await
+                self.body().hold(&item).await?;
+                self.body().use_held(Duration::from_millis(1800)).await
             }
-            S::UseHeld => body.use_held(Duration::from_millis(200)).await,
+            S::UseHeld => self.body().use_held(Duration::from_millis(200)).await,
             S::Drop(what) => {
                 if let Amount::Some(item) = what
                     && let Some(slot) = self.own_slot(&self.eval(item, frame).await?)
                 {
-                    return body.perform(Deed::DropSlot(slot)).await;
+                    return self.body().perform(Deed::DropSlot(slot)).await;
                 }
                 let (item, count) = self.amount(what, frame).await?;
-                let dropped = body
+                let dropped = self
+                    .body()
                     .drop(item.as_deref(), count.unwrap_or(i32::MAX))
                     .await?;
                 enough(dropped, count, "dropped")
@@ -621,23 +813,25 @@ impl<'p, B: Body> Run<'p, B> {
                 let target = self.eval(target, frame).await?;
                 if act_run::opens_by_hand(&target) {
                     let pos = block_pos(&target)?;
-                    return body
+                    return self
+                        .body()
                         .perform(Deed::Switch {
                             pos,
                             on: Some(true),
                         })
                         .await;
                 }
-                body.open(block_pos(&target)?).await
+                self.body().open(block_pos(&target)?).await
             }
             S::CloseChest => {
-                body.close().await;
+                self.body().close().await;
                 Ok(())
             }
             S::Take(what) | S::Put(what) => {
                 let taking = matches!(action, S::Take(_));
                 let (item, count) = self.amount(what, frame).await?;
-                let moved = body
+                let moved = self
+                    .body()
                     .move_items(item.as_deref(), count.unwrap_or(i32::MAX), taking)
                     .await?;
                 enough(moved, count, "moved")
@@ -670,7 +864,7 @@ impl<'p, B: Body> Run<'p, B> {
         let villager = self.entity(villager, frame).await?;
         let limit = count.unwrap_or(i32::MAX);
         let traded = self
-            .body
+            .body()
             .trade(&villager, &item, buying, limit, max_price)
             .await?;
         let done = if buying { "bought" } else { "sold" };
@@ -680,7 +874,7 @@ impl<'p, B: Body> Run<'p, B> {
     async fn collect(&self, range: f64) -> Did {
         let mut tried = Vec::new();
         loop {
-            let items = self.body.find_entities(Wanted::Dropped(None), range);
+            let items = self.body().find_entities(Wanted::Dropped(None), range);
             // Each one is only tried once, or one out of reach would hold
             // everything up.
             let Some(item) = items.into_iter().find(|i| !tried.contains(&i.id)) else {
@@ -693,7 +887,10 @@ impl<'p, B: Body> Run<'p, B> {
                 limit: Duration::from_secs(20),
             };
             // It may be picked up by someone else on the way, which is fine.
-            let _ = self.body.go_to(&Value::Entity(Box::new(item)), walk).await;
+            let _ = self
+                .body()
+                .go_to(&Value::Entity(Box::new(item)), walk)
+                .await;
             sleep(Duration::from_millis(300)).await;
         }
     }
@@ -714,7 +911,7 @@ impl<'p, B: Body> Run<'p, B> {
         let value = self.eval(expr, frame).await?;
         match value {
             Value::Text(name) => self
-                .body
+                .body()
                 .find_player(&name)
                 .map(|e| Value::Entity(Box::new(e)))
                 .ok_or(format!("can't see a player called {name}")),
@@ -804,7 +1001,7 @@ impl<'p, B: Body> Run<'p, B> {
         let Value::Entity(old) = &value else {
             return value;
         };
-        match self.body.refresh(old.id) {
+        match self.body().refresh(old.id) {
             Some(now) if now.kind != old.kind || now.name != old.name => match &old.name {
                 Some(name) if old.kind == "player" => Value::Text(name.clone()),
                 _ => Value::None,
@@ -916,7 +1113,6 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     async fn eval_now(&self, expr: &Expr, frame: &Frame) -> Did<Value> {
-        let body = self.body;
         let maybe = |v: Option<Value>| v.unwrap_or(Value::None);
         Ok(match expr {
             Expr::Const(value) => value.clone(),
@@ -948,12 +1144,13 @@ impl<'p, B: Body> Run<'p, B> {
                 }
                 Value::List(list)
             }
-            Expr::Bot => maybe(body.position().map(Value::Place)),
-            Expr::EventValue(EventValue::World) => maybe(body.world().map(Value::Text)),
+            Expr::Bot => maybe(self.body().position().map(Value::Place)),
+            Expr::EventValue(EventValue::World) => maybe(self.body().world().map(Value::Text)),
             Expr::EventValue(which) => match (which, &frame.event) {
-                (EventValue::Message, Some(GameEvent::Chat { message, .. })) => {
-                    Value::Text(message.clone())
-                }
+                (
+                    EventValue::Message,
+                    Some(GameEvent::Chat { message, .. } | GameEvent::Said(message)),
+                ) => Value::Text(message.clone()),
                 (EventValue::Player, Some(GameEvent::Chat { sender, .. })) => {
                     Value::Text(sender.clone())
                 }
@@ -983,11 +1180,19 @@ impl<'p, B: Body> Run<'p, B> {
             }
             Expr::Player(name) => {
                 let name = self.eval(name, frame).await?.to_string();
-                maybe(body.find_player(&name).map(|e| Value::Entity(Box::new(e))))
+                maybe(
+                    self.body()
+                        .find_player(&name)
+                        .map(|e| Value::Entity(Box::new(e))),
+                )
             }
             Expr::BlockAt(place) => {
                 let pos = block_pos(&self.eval(place, frame).await?)?;
-                maybe(body.block_at(pos).map(|name| Value::Block { pos, name }))
+                maybe(
+                    self.body()
+                        .block_at(pos)
+                        .map(|name| Value::Block { pos, name }),
+                )
             }
             Expr::Above(place, height) => {
                 let value = self.eval(place, frame).await?;
@@ -1021,19 +1226,19 @@ impl<'p, B: Body> Run<'p, B> {
             }
             Expr::CountCarried(item) => {
                 let item = item_name(&self.eval(item, frame).await?)?;
-                Value::Number(count(&body.inventory(), &item).into())
+                Value::Number(count(&self.body().inventory(), &item).into())
             }
             Expr::CountInChest(item) => {
                 let item = item_name(&self.eval(item, frame).await?)?;
-                Value::Number(count(&body.chest_items()?, &item).into())
+                Value::Number(count(&self.body().chest_items()?, &item).into())
             }
             Expr::Size(list) => {
                 Value::Number(self.eval(list, frame).await?.into_list().len() as f64)
             }
-            Expr::ChestItems => stacks(body.chest_slots()?.into_iter().flatten()),
+            Expr::ChestItems => stacks(self.body().chest_slots()?.into_iter().flatten()),
             Expr::Trades(villager) => {
                 let villager = self.entity(villager, frame).await?;
-                let trades = body.trades(&villager).await?;
+                let trades = self.body().trades(&villager).await?;
                 Value::List(
                     trades
                         .into_iter()
@@ -1045,6 +1250,9 @@ impl<'p, B: Body> Run<'p, B> {
             Expr::Prop(prop, of) if matches!(**of, Expr::Bot) => self.bot_prop(*prop)?,
             Expr::Prop(prop, of) => {
                 let of = self.eval(of, frame).await?;
+                if matches!(of, Value::Bot(_)) {
+                    return self.prop_of_bot(*prop, &of).await;
+                }
                 self.prop(*prop, of)
             }
             Expr::Call(name, args) => {
@@ -1054,6 +1262,7 @@ impl<'p, B: Body> Run<'p, B> {
                 self.call_function(function, args, frame).await?
             }
             Expr::Act(ours) => self.act_value(ours, frame).await?,
+            Expr::Team(expr) => self.team_value(expr, frame).await?,
             Expr::World(expr) => self.world_value(expr, frame).await?,
             Expr::Data(data) => self.data_expr(data, frame).await?,
             Expr::Near(near) => self.near(near, frame).await?,
@@ -1072,7 +1281,7 @@ impl<'p, B: Body> Run<'p, B> {
             None => DEFAULT_RANGE,
         };
         let blocks = |name: &str| -> Vec<Value> {
-            self.body
+            self.body()
                 .find_blocks(name, range, limit)
                 .into_iter()
                 .map(|pos| Value::Block {
@@ -1080,14 +1289,14 @@ impl<'p, B: Body> Run<'p, B> {
                     // A group has blocks of several kinds.
                     name: name
                         .starts_with('#')
-                        .then(|| self.body.block_at(pos))
+                        .then(|| self.body().block_at(pos))
                         .flatten()
                         .unwrap_or_else(|| name.to_owned()),
                 })
                 .collect()
         };
         let entities = |wanted: Wanted| -> Vec<Value> {
-            let mut found = self.body.find_entities(wanted, range);
+            let mut found = self.body().find_entities(wanted, range);
             found.truncate(limit);
             found
                 .into_iter()
@@ -1130,28 +1339,27 @@ impl<'p, B: Body> Run<'p, B> {
     /// Where something is now, since mobs and players move.
     fn place_now(&self, value: &Value) -> Option<[f64; 3]> {
         match value {
-            Value::Entity(e) => Some(self.body.refresh(e.id)?.pos),
-            Value::Text(name) => Some(self.body.find_player(name)?.pos),
+            Value::Entity(e) => Some(self.body().refresh(e.id)?.pos),
+            Value::Text(name) => Some(self.body().find_player(name)?.pos),
             other => other.place(),
         }
     }
 
     fn bot_prop(&self, prop: Prop) -> Did<Value> {
-        let body = self.body;
         let number = |n: Option<f64>| n.map_or(Value::None, Value::Number);
-        let axis = |i: usize| number(body.position().map(|p| p[i].floor()));
+        let axis = |i: usize| number(self.body().position().map(|p| p[i].floor()));
         Ok(match prop {
-            Prop::Health => number(body.health()),
-            Prop::Food => number(body.food()),
-            Prop::Level => number(body.level()),
-            Prop::Position => body.position().map_or(Value::None, Value::Place),
+            Prop::Health => number(self.body().health()),
+            Prop::Food => number(self.body().food()),
+            Prop::Level => number(self.body().level()),
+            Prop::Position => self.body().position().map_or(Value::None, Value::Place),
             Prop::X => axis(0),
             Prop::Y => axis(1),
             Prop::Z => axis(2),
-            Prop::Name => Value::Text(body.username()),
-            Prop::World => body.world().map_or(Value::None, Value::Text),
-            Prop::Inventory => stacks(body.stacks()),
-            Prop::HeldItem => stack(body.worn(None, Gear::Hand)),
+            Prop::Name => Value::Text(self.body().username()),
+            Prop::World => self.body().world().map_or(Value::None, Value::Text),
+            Prop::Inventory => stacks(self.body().stacks()),
+            Prop::HeldItem => stack(self.body().worn(None, Gear::Hand)),
             Prop::Act(prop) => return Ok(self.ours_of_bot(prop)),
             _ => return Err("the bot doesn't have that".into()),
         })
@@ -1166,7 +1374,7 @@ impl<'p, B: Body> Run<'p, B> {
         let axis = |i: usize| self.place_now(&of).map(|p| Value::Number(p[i].floor()));
         let item = |(name, n): &(String, i32)| Value::Item(name.clone(), *n);
         let found = match (prop, &of) {
-            (Prop::Health, Value::Entity(e)) => self.body.entity_health(e.id).map(Value::Number),
+            (Prop::Health, Value::Entity(e)) => self.body().entity_health(e.id).map(Value::Number),
             (Prop::Position, _) => self.place_now(&of).map(Value::Place),
             (Prop::X, _) => axis(0),
             (Prop::Y, _) => axis(1),
@@ -1198,7 +1406,6 @@ impl<'p, B: Body> Run<'p, B> {
 
     fn cond<'a>(&'a self, cond: &'a Cond, frame: &'a Frame) -> Later<'a, Did<bool>> {
         Box::pin(async move {
-            let body = self.body;
             Ok(match cond {
                 Cond::Not(c) => !self.cond(c, frame).await?,
                 Cond::And(a, b) => self.cond(a, frame).await? && self.cond(b, frame).await?,
@@ -1214,18 +1421,19 @@ impl<'p, B: Body> Run<'p, B> {
                 Cond::IsSet(value) => self.eval(value, frame).await?.is_set(),
                 Cond::Has(item) => {
                     let value = self.eval(item, frame).await?;
-                    count(&body.inventory(), &item_name(&value)?) >= item_count(&value)
+                    count(&self.body().inventory(), &item_name(&value)?) >= item_count(&value)
                 }
-                Cond::HasRoom => body.has_room(),
+                Cond::HasRoom => self.body().has_room(),
                 Cond::Holding(item) => {
                     let item = item_name(&self.eval(item, frame).await?)?;
-                    body.held_item()
+                    self.body()
+                        .held_item()
                         .is_some_and(|(held, _)| groups::fits(&held, &item))
                 }
                 Cond::Alive(value) => match self.target(value, frame).await {
                     Ok(Value::Entity(e)) => {
-                        body.refresh(e.id).is_some()
-                            && body.entity_health(e.id).is_none_or(|h| h > 0.0)
+                        self.body().refresh(e.id).is_some()
+                            && self.body().entity_health(e.id).is_none_or(|h| h > 0.0)
                     }
                     _ => false,
                 },

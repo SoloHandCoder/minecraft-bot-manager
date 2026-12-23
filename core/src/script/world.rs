@@ -35,7 +35,7 @@ use tokio::{
 };
 
 use super::{
-    Print, groups,
+    groups,
     interp::{Body, Chosen, Did, GameEvent, Walk, Wanted},
     names,
     near::{BlockSearch, FoundBlock},
@@ -68,7 +68,6 @@ pub struct BotBody {
     /// Tells the scripts of a bot apart.
     id: u64,
     session: Session,
-    print: Print,
     events: Mutex<broadcast::Receiver<GameEvent>>,
     chest: RefCell<Option<Rc<ContainerHandle>>>,
     /// How often the script said to stop moving. A walk that sees this change
@@ -131,14 +130,13 @@ pub(super) fn describe(client: &Client, entity: EcsEntity) -> Option<Entity> {
 }
 
 impl BotBody {
-    pub fn new(session: Session, print: Print) -> Self {
+    pub fn new(session: Session) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             events: Mutex::new(session.events.subscribe()),
             legs: world_move::Legs::new(session.walks.clone()),
             session,
-            print,
             chest: RefCell::new(None),
             stops: Cell::new(0),
         }
@@ -293,10 +291,6 @@ impl BotBody {
 }
 
 impl Body for BotBody {
-    fn log(&self, text: String) {
-        (self.print)(text);
-    }
-
     async fn next_event(&self) -> Option<GameEvent> {
         let mut events = self.events.lock().await;
         loop {

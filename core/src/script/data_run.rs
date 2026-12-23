@@ -440,7 +440,7 @@ fn given_back(function: &Function, value: Value) -> Did<Value> {
     }
 }
 
-impl<'p, B: Body> Run<'p, B> {
+impl<'p, W: Team> Run<'p, W> {
     /// Fills in what the script gives variables that aren't set yet.
     pub(super) async fn set_defaults(&self) {
         let frame = Frame::new(None, 0);
@@ -453,13 +453,13 @@ impl<'p, B: Body> Run<'p, B> {
                             Some(_) => Ok(()),
                         });
                         if let Err(e) = done {
-                            self.body.log(format!("{{{name}}}: {e}"));
+                            self.team.log(format!("{{{name}}}: {e}"));
                         }
                     } else {
                         self.defaults.borrow_mut().push((name, value));
                     }
                 }
-                Err(e) => self.body.log(format!("{{{}}}: {e}", name.join("%"))),
+                Err(e) => self.team.log(format!("{{{}}}: {e}", name.join("%"))),
             }
         }
     }
@@ -493,7 +493,7 @@ impl<'p, B: Body> Run<'p, B> {
     /// Whether an event is what this trigger waits for.
     pub(super) fn wants(&self, trigger: &Trigger, event: &GameEvent) -> bool {
         match (trigger.event, event) {
-            (Event::Command(i), GameEvent::Chat { message, .. }) => {
+            (Event::Command(i), GameEvent::Chat { message, .. } | GameEvent::Said(message)) => {
                 let answer = self.program.commands[i].answer(message);
                 !matches!(answer, Answer::Other)
             }
@@ -511,11 +511,11 @@ impl<'p, B: Body> Run<'p, B> {
             Answer::WrongUsage => {
                 if let Some(GameEvent::Chat { sender, .. }) = &frame.event {
                     let _ = self
-                        .body
+                        .body()
                         .say(&format!("/msg {sender} {}", command.usage))
                         .await;
                 } else {
-                    self.body.log(command.usage.clone());
+                    self.team.log(command.usage.clone());
                 }
                 return false;
             }
@@ -526,7 +526,7 @@ impl<'p, B: Body> Run<'p, B> {
                 (None, Some(default)) => match self.eval(default, frame).await {
                     Ok(value) => value,
                     Err(e) => {
-                        self.body.log(e);
+                        self.team.log(e);
                         Value::None
                     }
                 },

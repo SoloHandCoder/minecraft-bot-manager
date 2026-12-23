@@ -34,11 +34,35 @@ pub enum Event {
     Damage,
     PlayerJoin,
     PlayerQuit,
+    /// A line was typed in the console.
+    Console,
+    BotJoined,
+    BotLeft,
     /// In seconds.
     Every(f64),
     Act(ActEvent),
     /// One of the program's commands.
     Command(usize),
+}
+
+/// Bots of ours.
+#[derive(Debug)]
+pub enum TeamExpr {
+    /// The one that the event happened to.
+    Event,
+    /// The one that `bot` stands for.
+    Current,
+    /// All that are online.
+    All,
+    Named(Box<Expr>),
+}
+
+#[derive(Debug)]
+pub enum TeamStatement {
+    /// Does the lines as each of the bots, one after the other.
+    As(Expr, Vec<Line>),
+    /// One effect, which all the bots do at once.
+    Make(Expr, Box<Statement>),
 }
 
 /// A function's name, after its script if that is another one.
@@ -85,6 +109,7 @@ pub enum Statement {
     Stop,
     StopScript,
     Return(Option<Expr>),
+    Team(TeamStatement),
     Call(Expr),
 
     Set(VarRef, Expr),
@@ -192,6 +217,7 @@ pub enum Expr {
     FailureReason,
     Prop(Prop, Box<Expr>),
     Call(FunctionKey, Vec<Expr>),
+    Team(TeamExpr),
     Act(ActExpr),
     World(Box<WorldExpr>),
     Data(Box<DataExpr>),

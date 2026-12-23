@@ -5,7 +5,7 @@ The syntax that comes with the app.
 ## On start
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 on (start|script start|run|load):
@@ -16,6 +16,7 @@ Runs once, when you press Run. Lines outside any event run at the start too.
 Values:
 
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Say hello
 
@@ -43,7 +44,7 @@ print "This line also runs at the start"
 ## On chat
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 on (chat|chat message|message):
@@ -56,6 +57,7 @@ Values:
 - `event-player`: the name of the player who sent it. You can go to them, follow them or look at them. Also `player`
 - `event-message`: what they said, as text. Also `message`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Come when called
 
@@ -95,7 +97,7 @@ on chat:
 ## On player join
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 on [player] join:
@@ -107,6 +109,7 @@ Values:
 
 - `event-player`: the name of the player who joined. Also `player`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Welcome them
 
@@ -129,7 +132,7 @@ on join:
 ## On player quit
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 on [player] (quit|leave):
@@ -141,6 +144,7 @@ Values:
 
 - `event-player`: the name of the player who left. Also `player`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Write it down
 
@@ -160,7 +164,7 @@ on quit:
 ## On damage
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 on [bot] damage:
@@ -174,6 +178,7 @@ Values:
 - `event-attacker`: the mob or player who did it, if any. Also `attacker`
 - `event-cause`: how it happened, such as `mob attack`, `fall` or `lava`. Also `damage cause`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Shout
 
@@ -205,7 +210,7 @@ on damage:
 ## On death
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 on [bot] death:
@@ -216,6 +221,7 @@ Runs when the bot has died. The bot respawns by itself, see On respawn.
 Values:
 
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Go back to work
 
@@ -236,7 +242,7 @@ on death:
 ## Every
 
 Type: Event
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 every [%number%] (tick|second|minute|hour)[s]:
@@ -247,6 +253,7 @@ Runs at the start, then again and again. The wait begins when the lines inside a
 Values:
 
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Guard
 
@@ -279,7 +286,7 @@ every 10 seconds:
 ## Is
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %value% (is|are|=) [equal to] %value% [or %value%]
@@ -313,7 +320,7 @@ if {count} = 5:
 ## Is greater or less than
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %number% is (greater|more) than %number%
@@ -348,7 +355,7 @@ if distance to nearest player is at most 5:
 ## Contains
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %text/list% (contains|contain) %value%
@@ -379,7 +386,7 @@ on chat:
 ## Is set
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %value% is [not] set
@@ -416,7 +423,7 @@ if {jobs::*} is empty:
 ## Has item
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot has [at least|any] [%number%] %item%
@@ -442,7 +449,7 @@ if bot doesn't have bread:
 ## Has room
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot (has|doesn't have) [any] (room|space)
@@ -472,7 +479,7 @@ if bot doesn't have room:
 ## Is holding
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %entity% is [not] holding %item% [in off hand]
@@ -497,7 +504,7 @@ if bot is holding iron pickaxe:
 ## Is within
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %place% is [not] within %number% [blocks] [(of|from|around) %place%]
@@ -537,7 +544,7 @@ every 5 seconds:
 ## Is alive
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %entity% is [not] (alive|dead)
@@ -565,7 +572,7 @@ if {_target} is dead:
 ## Chance
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 chance of %number%\%
@@ -595,7 +602,7 @@ on chat:
 ## It worked
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (it|that) worked
@@ -623,7 +630,7 @@ if it failed:
 ## And, or, not
 
 Type: Condition
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %condition% and %condition%
@@ -657,7 +664,7 @@ if not (bot has bread or bot has cooked beef):
 ## Go to
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (go|walk|move) (to|towards) %place%
@@ -691,7 +698,7 @@ if it failed:
 ## Follow
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 follow %entity% [staying %number% [blocks] away] [for %time%]
@@ -716,7 +723,7 @@ on chat:
 ## Stop moving
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 stop (moving|walking|following|digging|mining)
@@ -745,7 +752,7 @@ on damage:
 ## Look at
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (look|face) [at] %place%
@@ -769,7 +776,7 @@ every 5 ticks:
 ## Jump
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 jump
@@ -797,7 +804,7 @@ loop 10 times:
 ## Mine
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (mine|break|dig) %block%
@@ -830,7 +837,7 @@ loop 3 times:
 ## Use
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (use|click|right click|interact) [on|with] %block/entity%
@@ -861,7 +868,7 @@ right click block at 10, 64, 5
 ## Use held item
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 use (held item|item in hand)
@@ -887,7 +894,7 @@ use held item
 ## Attack
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (attack|hit) %entity%
@@ -915,7 +922,7 @@ every 5 ticks:
 ## Say
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (say|chat|broadcast|send|message) %text%
@@ -938,7 +945,7 @@ say "I have %amount of diamonds% diamonds and I'm at %bot's position%"
 ## Send private message
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (send|message|whisper|tell) %text% to %player%
@@ -963,7 +970,7 @@ on chat:
 ## Run command
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (run|execute|make) [the] [command] %text%
@@ -988,7 +995,7 @@ on chat:
 ## Print
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (print|log) %value%
@@ -1011,7 +1018,7 @@ print bot's inventory
 ## Collect items
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (collect|pick up) [nearby|dropped|all] items [within %number% [blocks]]
@@ -1036,7 +1043,7 @@ every 3 seconds:
 ## Hold
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (hold|equip) %item%
@@ -1061,7 +1068,7 @@ if it failed:
 ## Eat
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (eat|drink) %item%
@@ -1086,7 +1093,7 @@ every 10 seconds:
 ## Drop
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (drop|throw) [%number%] %item%
@@ -1121,7 +1128,7 @@ on chat:
 ## Open chest
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 open %block%
@@ -1148,7 +1155,7 @@ if it failed:
 ## Take from chest
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 take [%number%] %item% from [the] chest
@@ -1177,7 +1184,7 @@ close chest
 ## Put in chest
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (put|store) [%number%] %item% in [the] chest
@@ -1207,7 +1214,7 @@ close chest
 ## Close chest
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 close [the] [chest]
@@ -1235,7 +1242,7 @@ print {_count}
 ## Buy from villager
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 buy [%number%] %item% from %villager% [for (at most|up to) %number% [%item%]] [each]
@@ -1260,7 +1267,7 @@ if it failed:
 ## Sell to villager
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 sell [%number%] %item% to %villager%
@@ -1285,7 +1292,7 @@ buy 6 bread from nearest farmer
 ## Set variable
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 set %variable% to %value%
@@ -1315,7 +1322,7 @@ on chat:
 ## Add and remove
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 add %value% to %variable%
@@ -1346,7 +1353,7 @@ print {friends::*}
 ## Delete variable
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (delete|clear) %variable%[, %variable% ...]
@@ -1369,7 +1376,7 @@ clear {friends::*}
 ## Wait
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 wait %time%
@@ -1395,7 +1402,7 @@ wait {_n} seconds
 ## Wait until
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 wait until %condition% [for (up to|at most) %time%]
@@ -1419,7 +1426,7 @@ say "Hello there"
 ## Stop
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (stop|exit) [[the] trigger]
@@ -1448,7 +1455,7 @@ collect items
 ## Stop script
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 stop [the|this] script
@@ -1476,7 +1483,7 @@ every 5 seconds:
 ## Exit loop
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (exit|stop) [the] loop
@@ -1518,7 +1525,7 @@ loop 5 times:
 ## Continue
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 continue [[the] loop]
@@ -1548,7 +1555,7 @@ loop 5 times:
 ## Return
 
 Type: Effect
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 return [%value%]
@@ -1581,7 +1588,7 @@ on start:
 ## Nearest
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [the] (nearest|closest) %kind% [within %number% [blocks]]
@@ -1634,7 +1641,7 @@ loop nearest 5 cows to bot:
 ## All
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 all [the] %kind% [within %number% [blocks]]
@@ -1660,7 +1667,7 @@ loop all players within 40 blocks:
 ## Player by name
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [the] player (named|called) %text%
@@ -1684,7 +1691,7 @@ print distance to player named "Steve"
 ## Bot
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot
@@ -1707,7 +1714,7 @@ print distance between bot and nearest chest
 ## Health
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %bot/entity%'s health
@@ -1733,7 +1740,7 @@ if {_cow}'s health is less than 5:
 ## Food level
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot's (food|food level|hunger)
@@ -1757,7 +1764,7 @@ print "Food: %bot's food%"
 ## Level
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot's level
@@ -1781,7 +1788,7 @@ print "Level %bot's level%"
 ## Position
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %bot/entity/block%'s (position|location)
@@ -1813,7 +1820,7 @@ print "%{_steve}'s x%, %{_steve}'s z%"
 ## World
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot's world
@@ -1837,7 +1844,7 @@ set {world} to bot's world
 ## Name and type
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %bot/entity%'s name
@@ -1861,7 +1868,7 @@ print nearest monster's type
 ## Profession
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %villager%'s (profession|job)
@@ -1886,7 +1893,7 @@ loop all villagers within 30 blocks:
 ## Inventory
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot's inventory
@@ -1910,7 +1917,7 @@ print size of bot's inventory
 ## Held item
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 bot's (held item|tool)
@@ -1935,7 +1942,7 @@ hold {_before}
 ## Amount of item
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (amount|number) of %item%
@@ -1962,7 +1969,7 @@ close chest
 ## Items in chest
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [all] [the] items in [the] chest
@@ -1991,7 +1998,7 @@ close chest
 ## Block at
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [the] block at %place%
@@ -2016,7 +2023,7 @@ print block above nearest chest
 ## Distance
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 distance (between|from) %place% (and|to) %place%
@@ -2041,7 +2048,7 @@ say "%round(distance to {home})% blocks from home"
 ## Size of list
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (size|amount|number) of %list%
@@ -2065,7 +2072,7 @@ print size of all sheep within 20 blocks
 ## Random
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [a] random (integer|whole number|number) (between|from) %number% (and|to) %number%
@@ -2098,7 +2105,7 @@ loop 5 times:
 ## Trades of villager
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 trades (of|from) %villager%
@@ -2125,7 +2132,7 @@ loop trades of nearest librarian:
 ## Failure reason
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [the] [failure] reason
@@ -2152,7 +2159,7 @@ if it failed:
 ## Text upper case, lower case and length
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 (uppercase|lowercase|length|character count) of %text%
@@ -2179,7 +2186,7 @@ on chat:
 ## Loop value
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 loop-(value|index|number)
@@ -2210,7 +2217,7 @@ loop all chests within 10 blocks:
 ## Variable
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 {name}
@@ -2269,7 +2276,7 @@ on chat:
 ## Arithmetic
 
 Type: Expression
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %number% (+|-|*|/|^) %number%
@@ -2299,7 +2306,7 @@ print "Hello " + bot's name
 ## Text
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 "text"
@@ -2323,7 +2330,7 @@ say "I'm 100%% sure he said ""yes"""
 ## Number
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 5
@@ -2349,7 +2356,7 @@ print {half} * 3
 ## Time
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %number% (tick|second|minute|hour|day|week|month|year)[s]
@@ -2383,7 +2390,7 @@ print "%{_time}%, or %seconds of {_time}% seconds"
 ## Place
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %number%, %number%, %number%
@@ -2407,7 +2414,7 @@ go to location(bot's x + 10, bot's y, bot's z)
 ## Item
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [%number%] %name%
@@ -2432,7 +2439,7 @@ drop all {_item}
 ## Block
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %name%
@@ -2458,7 +2465,7 @@ if {_ore} is set:
 ## Entity
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 player
@@ -2486,7 +2493,7 @@ while {_target} is alive:
 ## List
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 %value%, %value% and %value%
@@ -2512,7 +2519,7 @@ say "Hello %{names::*}%"
 ## True or false
 
 Type: Type
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 true
@@ -2547,7 +2554,7 @@ if {ready} is false:
 ## Round
 
 Type: Function
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 round(%number%[, %number%])
@@ -2574,7 +2581,7 @@ print ceil(2.1)
 ## Smallest and largest
 
 Type: Function
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 min(%numbers%)
@@ -2599,7 +2606,7 @@ set {_n} to max({_n} - 5, 0)
 ## Remainder
 
 Type: Function
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 mod(%number%, %number%)
@@ -2625,7 +2632,7 @@ if mod(size of all players, 2) is 0:
 ## Absolute value and square root
 
 Type: Function
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 abs(%number%)
@@ -2649,7 +2656,7 @@ print sqrt(16)
 ## Location
 
 Type: Function
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 location(%number%, %number%, %number%)
@@ -2673,7 +2680,7 @@ loop 4 times:
 ## If
 
 Type: Section
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 if %condition%:
@@ -2715,7 +2722,7 @@ on chat:
 ## Loop times
 
 Type: Section
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 loop %number% times:
@@ -2743,7 +2750,7 @@ collect items
 ## Loop list
 
 Type: Section
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 loop %list%:
@@ -2776,7 +2783,7 @@ loop all players within 20 blocks:
 ## While
 
 Type: Section
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 while %condition%:
@@ -2802,7 +2809,7 @@ while nearest player is not within 3 blocks:
 ## Function
 
 Type: Structure
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 [local] function <name>([<name>[: <type>] [= %value%], ...]) [:: <type>]:
@@ -2884,7 +2891,7 @@ on start:
 ## Options
 
 Type: Structure
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 options:
@@ -2918,7 +2925,7 @@ on chat:
 ## Comment
 
 Type: Structure
-Since: 0.1.1
+Since: 0.1.2
 
 ```pattern
 # <anything>
@@ -6076,6 +6083,7 @@ Runs when the bot is back after dying.
 Values:
 
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Go back to work
 
@@ -6110,6 +6118,7 @@ Runs when the bot arrives in another world, such as through a portal.
 Values:
 
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Say where it is
 
@@ -6142,6 +6151,7 @@ Values:
 - `event-health`: the health it has now, from 0 to 20
 - `event-change`: how much it changed, below 0 if it lost health
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Write it down
 
@@ -6174,6 +6184,7 @@ Values:
 - `event-health`: the health it has now, from 0 to 20
 - `event-change`: how much it got
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Say it
 
@@ -6206,6 +6217,7 @@ Values:
 - `event-food`: the food level now, from 0 to 20
 - `event-change`: how much it changed, below 0 if it got hungrier
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Eat in time
 
@@ -6239,6 +6251,7 @@ Values:
 - `event-level`: the level now
 - `event-change`: how many levels it gained, or lost if below 0
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Celebrate
 
@@ -6272,6 +6285,7 @@ Values:
 - `event-experience`: all its points now
 - `event-change`: how many it got, or spent if below 0
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Count it
 
@@ -6306,6 +6320,7 @@ Values:
 - `event-level`: 1 for the plain effect and 2 for the stronger one. Only at the start
 - `event-time`: how long it lasts. Only at the start, and not if it lasts forever
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### What was that
 
@@ -6343,6 +6358,7 @@ Values:
 
 - `event-item`: what it picked up, with how many
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Diamonds!
 
@@ -6383,6 +6399,7 @@ Values:
 - `event-item`: what is in it now
 - `event-old-item`: what was in it before
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Watch it
 
@@ -6416,6 +6433,7 @@ Values:
 - `event-old-item`: what it held before
 - `event-slot`: the hotbar slot, from 0 to 8
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Write it down
 
@@ -6446,6 +6464,7 @@ Values:
 
 - `event-item`: what broke
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Take the next one
 
@@ -6480,6 +6499,7 @@ Values:
 - `event-location`: where the block is
 - `event-player`: the name of who broke it, if the bot could tell
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Someone found diamonds
 
@@ -6518,6 +6538,7 @@ Values:
 - `event-block`: the new block
 - `event-location`: where the block is
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Watch out for lava
 
@@ -6549,6 +6570,7 @@ Values:
 - `event-block`: what is there now, which is `air` if it is gone
 - `event-location`: where the block is
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Obsidian
 
@@ -6582,6 +6604,7 @@ Values:
 - `event-block`: the chest
 - `event-location`: where the block is
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Who is there
 
@@ -6613,6 +6636,7 @@ Values:
 
 - `event-title`: the title of the screen, such as `Chest`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Read a menu
 
@@ -6643,6 +6667,7 @@ Values:
 
 - `event-entity`: what appeared
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Creeper
 
@@ -6674,6 +6699,7 @@ Values:
 
 - `event-entity`: what died
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Count zombies
 
@@ -6709,6 +6735,7 @@ Values:
 - `event-attacker`: the mob or player who did it, if any. Also `attacker`
 - `event-cause`: how it happened, such as `player attack`, `fall` or `lava`. Also `damage cause`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Protect the cows
 
@@ -6742,6 +6769,7 @@ Values:
 
 - `event-entity`: what it rides or rode
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Say it
 
@@ -6772,6 +6800,7 @@ Values:
 
 - `event-location`: the middle of the explosion
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Where was it
 
@@ -6805,6 +6834,7 @@ Values:
 
 - `event-weather`: `rain`, `thunder` or `clear`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Read it out
 
@@ -6843,6 +6873,7 @@ Values:
 - `event-player`: the name of who sent it. Also `player`
 - `event-message`: what they said. Also `message`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Answer
 
@@ -6875,6 +6906,7 @@ Values:
 
 - `event-message`: the text. Also `message`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Wait for a word
 
@@ -6908,6 +6940,7 @@ Values:
 
 - `event-message`: the text. Also `message`
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### A mini game starts
 
@@ -6946,6 +6979,7 @@ Values:
 
 - `event-location`: where the bot is
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Say it
 
@@ -6975,6 +7009,7 @@ Runs at a time of day in the world. The sun rises at about 6:00 and sets at abou
 Values:
 
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Bed time
 
@@ -7014,6 +7049,7 @@ Values:
 - `event-entity`: what came or left
 - `event-player`: its name if it is a player
 - `event-world`: the world the bot is in, such as `overworld` or `the nether`
+- `event-bot`: the bot it happened to. Useful in a script that runs once for all bots
 
 ### Greet
 
@@ -8702,4 +8738,231 @@ if bot is holding any sword:
 ```sk
 if bot has any coal:
 	smelt all raw iron with any coal
+```
+
+## On console message
+
+Type: Event
+Since: 0.2.0
+
+```pattern
+on console (message|input|command):
+```
+
+Runs when you type a line in the app's console that isn't one of its own commands, such as `run` or `stop`. Write `say` in front of a line to send it to the chat instead.
+
+Values:
+
+- `event-message`: what you typed, as text. Also `message`
+- `event-bot`: the bot you chose above the console. Not set in a script that runs once for all bots if you chose all of them
+
+### Go where you say
+
+```sk
+on console message:
+	if first word of event-message is "goto":
+		set {_x} to 2nd word of event-message parsed as integer
+		set {_z} to 3rd word of event-message parsed as integer
+		go to x {_x} and z {_z}
+```
+
+### Split a line at commas
+
+```sk
+on console message:
+	loop split event-message at ",":
+		print "Part %loop-index%: %loop-value%"
+```
+
+### Tell one bot what to do
+
+```sk
+on console message:
+	set {_bot} to bot named (first word of event-message)
+	if {_bot} is set:
+		make {_bot} say "Here I am"
+	else:
+		print "Start with the name of a bot"
+```
+
+## On bot connect and disconnect
+
+Type: Event
+Since: 0.2.0
+
+```pattern
+on bot (connect|join):
+on bot (disconnect|leave|quit):
+```
+
+Runs when one of your bots comes online or goes offline. Only for scripts that run once for all bots. Bots that are online when the script starts don't count: use `all bots` in `on start:` for those.
+
+Values:
+
+- `event-bot`: the bot that came or left
+
+### Greet the others
+
+```sk
+on bot connect:
+	as event-bot:
+		say "Hello, I am ready"
+```
+
+### Know who is gone
+
+```sk
+on bot disconnect:
+	print "%event-bot% is gone, %size of all bots% still online"
+```
+
+## As a bot
+
+Type: Section
+Since: 0.2.0
+
+```pattern
+as %bots%:
+```
+
+Runs the lines below it as another bot: `bot` and every action in them mean that one. With several bots, each does all the lines before the next begins. Use `make all bots …` to have them do it at the same time.
+
+### One bot by name
+
+```sk
+on start:
+	as bot named "Miner":
+		mine nearest iron ore
+		say "I have %amount of raw iron% raw iron"
+```
+
+### Each bot in turn
+
+```sk
+on start:
+	as all bots:
+		print "%this bot% is at %bot's position%"
+```
+
+### Send the bot that heard it
+
+```sk
+on chat:
+	if event-message is "come here":
+		as event-bot:
+			go to event-player
+```
+
+## Make a bot do something
+
+Type: Effect
+Since: 0.2.0
+
+```pattern
+make %bots% <effect>
+```
+
+Has a bot do one thing. Several bots do it at the same time, and the script goes on when all are done.
+
+### All together
+
+```sk
+on start:
+	make all bots go to 100, 64, 100
+	make all bots say "We are here"
+```
+
+### A bot in a variable
+
+```sk
+on start:
+	set {_guard} to bot named "Guard"
+	make {_guard} hold best weapon
+	make {_guard} attack nearest monster
+```
+
+## Bot by name
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+bot (named|called) %text%
+```
+
+One of your bots that is online, by its name in the app or its username. Not set if it isn't online. In a global variable it stays as its name, which works in the same places.
+
+### Ask how it is
+
+```sk
+on start:
+	set {_miner} to bot named "Miner"
+	print "%{_miner}'s health% health at %{_miner}'s position%"
+```
+
+### Only if it is online
+
+```sk
+on start:
+	if bot named "Guard" is set:
+		make bot named "Guard" follow nearest player for 1 minute
+	else:
+		print "Guard isn't online"
+```
+
+## All bots
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (all bots|online bots)
+```
+
+Your bots that are online now. In a loop, `loop-bot` is the current one.
+
+### List them
+
+```sk
+on start:
+	loop all bots:
+		print "%loop-bot%: %loop-bot's health% health"
+```
+
+### Help the weak ones
+
+```sk
+every 10 seconds:
+	loop all bots:
+		if health of loop-bot is less than 8:
+			make loop-bot eat bread
+```
+
+## This bot and event-bot
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+this bot
+event-bot
+```
+
+`this bot` is the bot that the lines run as. `event-bot` is the one the event happened to. Unlike `bot`, which is also a place, these can be kept in a variable and compared.
+
+### Which bot heard it
+
+```sk
+on chat:
+	print "%event-bot% heard %event-player% say %event-message%"
+```
+
+### Remember the last one that was hurt
+
+```sk
+on damage:
+	set {hurt} to event-bot
+	as all bots:
+		if this bot is not event-bot:
+			go to position of event-bot
 ```

@@ -1,6 +1,6 @@
-use std::{sync::Arc, thread};
+use std::{sync::Arc, thread, time::Duration};
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -8,6 +8,7 @@ use crate::{
     auth,
     bot::Bot,
     console::{Console, HELP, Input},
+    script::{self, Outcome, Roster, RunningScript, Said, Setting},
     store::Store,
     types::*,
 };
@@ -41,6 +42,13 @@ pub struct Manager {
     sink: EventSink,
     console: Arc<Console>,
     bots: RwLock<Vec<Arc<Bot>>>,
+    roster: Arc<Roster>,
+    /// The scripts that run once for all bots.
+    global: Arc<Mutex<Vec<RunningScript>>>,
+}
+
+fn names(scripts: &[RunningScript]) -> Vec<String> {
+    scripts.iter().map(|s| s.name.clone()).collect()
 }
 
 /// Runs the scripts that start by themselves on a bot that has just joined.
@@ -71,6 +79,8 @@ impl Manager {
             sink: console.listen(),
             console,
             bots: Default::default(),
+            roster: Default::default(),
+            global: Default::default(),
             store,
         };
         let bots = manager.store.load_bots()?;
@@ -80,9 +90,13 @@ impl Manager {
 
     fn new_bot(&self, config: BotConfig) -> Arc<Bot> {
         let store = self.store.clone();
-        Bot::new(config, self.store.clone(), self.sink.clone(), move |bot| {
-            start_scripts(&store, bot)
-        })
+        Bot::new(
+            config,
+            self.store.clone(),
+            self.sink.clone(),
+            self.roster.clone(),
+            move |bot| start_scripts(&store, bot),
+        )
     }
 
     pub fn store(&self) -> &Store {
@@ -222,23 +236,78 @@ impl Manager {
         self.stop_global(Some(name)) || stopped > 0
     }
 
+    /// Starts one copy of a script that hears every bot.
     fn start_global(&self, name: &str) -> Result<()> {
-        Err(Error::invalid(format!(
-            "\"{name}\" can't run for all bots yet."
-        )))
+        let source = self.store.read_script(name)?;
+        self.store.check_script(name, &source)?;
+        let mut running = self.global.lock();
+        if running.iter().any(|s| s.name == name) {
+            return Err(Error::invalid(format!("\"{name}\" is already running.")));
+        }
+        let info = |text: String| self.console.log(LogKind::Info, text, None);
+        info(format!("Started \"{name}\""));
+        let (console, script) = (self.console.clone(), name.to_owned());
+        let print = move |text: String| {
+            console.log(LogKind::Script, text, Some(script.clone()));
+        };
+        let (console, global, script) =
+            (self.console.clone(), self.global.clone(), name.to_owned());
+        let done = move |outcome: Outcome| {
+            let (kind, text) = outcome.describe(&script);
+            console.log(kind, text, None);
+            let mut running = global.lock();
+            running.retain(|s| s.name != script);
+            console.scripts_changed(names(&running));
+        };
+        let setting = Setting {
+            own: None,
+            roster: self.roster.clone(),
+            others: self.store.other_scripts(name),
+            variables: self.store.variables().clone(),
+            print: Arc::new(print),
+        };
+        running.push(script::start(name, &source, setting, done));
+        self.console.scripts_changed(names(&running));
+        Ok(())
     }
 
-    fn stop_global(&self, _name: Option<&str>) -> bool {
-        false
+    /// Runs the scripts for all bots that start by themselves.
+    pub fn start_global_scripts(&self) {
+        let settings = self.store.script_settings().unwrap_or_default();
+        for (name, settings) in settings {
+            if settings.auto_start
+                && settings.mode == ScriptMode::Global
+                && let Err(e) = self.start_global(&name)
+            {
+                let text = format!("Couldn't start \"{name}\": {e}");
+                self.console.log(LogKind::Error, text, None);
+            }
+        }
+    }
+
+    /// Stops one of the scripts for all bots, or every one. Says whether it was
+    /// running.
+    fn stop_global(&self, name: Option<&str>) -> bool {
+        let running = self.global.lock();
+        let wanted = |s: &&RunningScript| name.is_none_or(|n| s.name.eq_ignore_ascii_case(n));
+        let stopped = running.iter().filter(wanted).inspect(|s| s.stop.cancel());
+        stopped.count() > 0
     }
 
     pub fn global_scripts(&self) -> Vec<String> {
-        Vec::new()
+        names(&self.global.lock())
     }
 
-    /// Whether any script was listening.
-    fn tell_scripts(&self, _bots: &[Arc<Bot>], _all: bool, _text: &str) -> bool {
-        false
+    /// Passes a line to the scripts, and says whether any was listening.
+    fn tell_scripts(&self, bot: Option<&str>, bots: &[Arc<Bot>], text: &str) -> bool {
+        let said = || Said {
+            text: text.to_owned(),
+            bot: bot.map(str::to_owned),
+        };
+        let global = self.global.lock();
+        let heard = global.iter().filter(|s| s.tell(said())).count()
+            + bots.iter().filter(|b| b.tell_scripts(text)).count();
+        heard > 0
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
@@ -332,7 +401,7 @@ impl Manager {
                     }
                 }
                 Input::Message(text) => {
-                    if !self.tell_scripts(&bots, bot.is_none(), text) {
+                    if !self.tell_scripts(bot, &bots, text) {
                         return Err(Error::invalid(
                             "No running script listens to the console. \
                              Write say before it to chat, or help to see the commands.",
@@ -358,6 +427,7 @@ impl Manager {
 
     /// Leaves every server, waiting so that none sees a dropped connection.
     pub fn shut_down(&self) {
+        self.stop_global(None);
         let threads: Vec<_> = self
             .bots
             .read()
@@ -368,6 +438,13 @@ impl Manager {
             .collect();
         for thread in threads {
             let _ = thread.join();
+        }
+        // The scripts for all bots may still be changing variables.
+        for _ in 0..50 {
+            if self.global.lock().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
         }
         self.store.variables().save();
     }

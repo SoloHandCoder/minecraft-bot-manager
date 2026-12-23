@@ -5,13 +5,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::script::{Outcome, near::BlockKinds};
+use crate::script::{Outcome, near::BlockKinds, team::Ears};
 
 #[path = "act_tests.rs"]
 mod act_tests;
+#[path = "team_tests.rs"]
+mod team_tests;
 
 /// A small made-up world that writes down what a script does in it.
 #[derive(Default)]
@@ -61,9 +64,6 @@ fn mobs() -> Vec<Entity> {
 }
 
 impl Body for Fake {
-    fn log(&self, text: String) {
-        self.log.borrow_mut().push(text);
-    }
     async fn next_event(&self) -> Option<GameEvent> {
         // Gives what an earlier event started time to finish.
         sleep(Duration::from_millis(20)).await;
@@ -158,7 +158,7 @@ impl Body for Fake {
     }
     async fn stop_moving(&self) {}
     fn jump(&self) {
-        self.log("jump".into());
+        self.log.borrow_mut().push("jump".into());
     }
     async fn look_at(&self, target: &Value) -> Did {
         self.did(format!("look at {target}"))
@@ -268,9 +268,84 @@ impl Body for Fake {
     }
 }
 
+/// Bots that are always online. The first runs the script, unless it is for all.
+struct FakeTeam<'a> {
+    bots: Vec<(&'a str, &'a Fake)>,
+    for_all: bool,
+    /// Lines for the console, and the bot they are meant for.
+    said: RefCell<VecDeque<Said>>,
+    ears: Ears,
+    log: RefCell<Vec<String>>,
+}
+
+impl<'a> FakeTeam<'a> {
+    fn new(bots: &[(&'a str, &'a Fake)], for_all: bool) -> Self {
+        Self {
+            bots: bots.to_vec(),
+            for_all,
+            said: Default::default(),
+            ears: Default::default(),
+            log: Default::default(),
+        }
+    }
+}
+
+impl<'a> Team for FakeTeam<'a> {
+    type Bot = &'a Fake;
+
+    fn own(&self) -> Option<String> {
+        (!self.for_all).then(|| self.bots[0].0.to_owned())
+    }
+
+    fn bots(&self) -> Vec<Who> {
+        let who = |(name, _): &(&str, _)| Who {
+            id: name.to_string(),
+            name: name.to_string(),
+            username: format!("{name}_1"),
+        };
+        self.bots.iter().map(who).collect()
+    }
+
+    fn join(&self, id: &str) -> Option<(&'a Fake, CancellationToken)> {
+        let bot = self.bots.iter().find(|(name, _)| *name == id)?.1;
+        Some((bot, CancellationToken::new()))
+    }
+
+    fn forget(&self) {}
+
+    fn changes(&self) -> watch::Receiver<()> {
+        watch::Sender::new(()).subscribe()
+    }
+
+    async fn said(&self) -> Said {
+        let said = self.said.borrow_mut().pop_front();
+        match said {
+            Some(said) => said,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn ears(&self) -> &Ears {
+        &self.ears
+    }
+
+    fn log(&self, text: String) {
+        match self.for_all {
+            true => self.log.borrow_mut().push(text),
+            false => self.bots[0].1.log.borrow_mut().push(text),
+        }
+    }
+}
+
 /// Runs a script that uses no others.
 fn run(source: &str, stop: &CancellationToken, fake: &Fake, vars: &Arc<Variables>) -> Outcome {
-    crate::script::run(source, &[], stop, fake, vars)
+    crate::script::run(
+        source,
+        &[],
+        stop,
+        &FakeTeam::new(&[("Bot", fake)], false),
+        vars,
+    )
 }
 
 fn play_with(source: &str, fake: &Fake) -> Vec<String> {
