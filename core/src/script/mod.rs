@@ -62,7 +62,7 @@ pub fn start(
                 let body = world::BotBody::new(session.clone(), print);
                 let outcome = run(&source, &stop, &body);
                 // Don't leave the bot walking or digging.
-                world::let_go(&session);
+                world::let_go_and_wait(&session);
                 outcome
             }))
             .unwrap_or_else(|_| Outcome::Failed("the bot lost its connection".into()));

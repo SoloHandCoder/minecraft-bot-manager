@@ -1,6 +1,11 @@
 //! Lets scripts act through a real bot.
 
-use std::{cell::RefCell, rc::Rc, str::FromStr, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    str::FromStr,
+    time::Duration,
+};
 
 use azalea::{
     BlockPos, Client, Vec3,
@@ -36,8 +41,10 @@ use crate::{
 };
 
 const TICK: Duration = Duration::from_millis(50);
-/// How far away the game lets a player use a block.
-const BLOCK_REACH: f64 = 4.5;
+/// How close to get to a block to use it. The game allows 4.5, but from there a
+/// look at something small, like a lever, can end inside its block without
+/// touching it, and Azalea then doesn't click it.
+const BLOCK_REACH: f64 = 3.5;
 const ENTITY_REACH: f64 = 2.5;
 const WALK_LIMIT: Duration = Duration::from_secs(120);
 /// The longest message a server accepts.
@@ -48,11 +55,22 @@ pub struct BotBody {
     print: Print,
     events: Mutex<broadcast::Receiver<GameEvent>>,
     chest: RefCell<Option<Rc<ContainerHandle>>>,
+    /// How often the script said to stop moving. A walk that sees this change
+    /// ends, since Azalea may never report that it has.
+    stops: Cell<u32>,
 }
 
-pub fn let_go(session: &Session) {
+/// Stops walking and digging. Azalea acts on this in its next update, and a
+/// walk that starts before then would never finish.
+fn let_go(session: &Session) {
     session.client.force_stop_pathfinding();
     session.client.left_click_mine(false);
+}
+
+/// Lets go and waits until that has happened, for when a script ends.
+pub fn let_go_and_wait(session: &Session) {
+    let_go(session);
+    std::thread::sleep(TICK * 3);
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -78,6 +96,7 @@ impl BotBody {
             session,
             print,
             chest: RefCell::new(None),
+            stops: Cell::new(0),
         }
     }
 
@@ -144,6 +163,7 @@ impl BotBody {
         if arrived() {
             return true;
         }
+        let stops = self.stops.get();
         client.start_goto_with_opts(
             goal.clone(),
             PathfinderOpts::new()
@@ -154,6 +174,9 @@ impl BotBody {
         sleep(TICK * 2).await;
         let deadline = Instant::now() + limit;
         while !client.is_goto_target_reached() {
+            if self.stops.get() != stops {
+                return false;
+            }
             if Instant::now() > deadline {
                 client.stop_pathfinding();
                 return false;
@@ -169,6 +192,7 @@ impl BotBody {
         let client = self.client();
         let range = walk.range.unwrap_or(ENTITY_REACH);
         let deadline = Instant::now() + walk.limit;
+        let stops = self.stops.get();
         // It may walk off while we walk to it, so check again on arrival.
         loop {
             let entity = self.lookup(id)?;
@@ -185,7 +209,7 @@ impl BotBody {
             let goal = RadiusGoal::new(pos, range.max(0.5) as f32);
             let arrived = self.walk(goal, walk.dig, step).await;
             let now = client.position().map_err(text)?;
-            if !arrived && now.distance_to(here) < 0.5 {
+            if self.stops.get() != stops || (!arrived && now.distance_to(here) < 0.5) {
                 return Ok(false);
             }
         }
@@ -194,11 +218,11 @@ impl BotBody {
     async fn reach_block(&self, pos: BlockPos, dig: bool, limit: Duration) -> Did {
         let client = self.client();
         let eye = client.eye_position().map_err(text)?;
-        if pos.center().distance_to(eye) < BLOCK_REACH - 1.0 {
+        if pos.center().distance_to(eye) < BLOCK_REACH {
             return Ok(());
         }
         let chunks = client.world().map_err(text)?.read().chunks.clone();
-        let goal = ReachBlockPosGoal::new_with_distance(pos, BLOCK_REACH - 0.5, chunks);
+        let goal = ReachBlockPosGoal::new_with_distance(pos, BLOCK_REACH - 0.1, chunks);
         if self.walk(goal, dig, limit).await {
             Ok(())
         } else {
@@ -393,8 +417,9 @@ impl Body for BotBody {
     async fn follow(&self, target: &Entity, distance: f64, time: Duration) -> Did {
         let client = self.client();
         let started = Instant::now();
+        let stops = self.stops.get();
         let mut missing_since = None;
-        while started.elapsed() < time {
+        while started.elapsed() < time && self.stops.get() == stops {
             // Players get a new id when they die or come back into view.
             let found = match &target.name {
                 Some(name) => self.find_player(name),
@@ -426,8 +451,10 @@ impl Body for BotBody {
         Ok(())
     }
 
-    fn stop_moving(&self) {
+    async fn stop_moving(&self) {
+        self.stops.set(self.stops.get().wrapping_add(1));
         let_go(&self.session);
+        sleep(TICK * 3).await;
     }
 
     fn jump(&self) {
@@ -549,6 +576,8 @@ impl Body for BotBody {
             } else {
                 for _ in 0..amount {
                     slot.throw_one();
+                    // The server ignores all but one of these per tick.
+                    sleep(TICK).await;
                 }
             }
             left -= amount;
@@ -689,6 +718,9 @@ impl Body for BotBody {
             return Err(format!("the villager buys {each} {name} at a time"));
         }
         let done = trading.trade(index, times.unsigned_abs()).await?;
+        // The server hands back leftover payment once the screen closes.
+        drop(trading);
+        sleep(TICK * 5).await;
         if done == 0 && times > 0 {
             return Err("the bot can't pay for it, or has no room".into());
         }

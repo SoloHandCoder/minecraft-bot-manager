@@ -39,6 +39,7 @@ use crate::{
 const LOG_LINES: usize = 500;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(45);
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
+const SAME_DEATH: Duration = Duration::from_secs(1);
 const RECONNECT_MIN: Duration = Duration::from_secs(5);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
 
@@ -323,6 +324,7 @@ impl Bot {
         let me = client.username();
         let mut online = false;
         let mut health = 0.0;
+        let mut died: Option<Instant> = None;
         let mut deadline = Instant::now() + JOIN_TIMEOUT;
         let mut refresh = interval(Duration::from_millis(500));
         refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -377,13 +379,16 @@ impl Bot {
                 Some(Event::Chat(packet)) => {
                     let (sender, message) = packet.split_sender_and_content();
                     self.log(LogKind::Chat, packet.message().to_string());
-                    // The bot's own messages would make scripts answer
-                    // themselves. Nobody listening is fine.
-                    if sender.as_ref() != Some(&me) {
+                    // Scripts hear players, not announcements, and not the bot
+                    // itself or they would answer themselves. Nobody
+                    // listening is fine.
+                    if let Some(sender) = sender.filter(|s| *s != me) {
                         let _ = game.send(GameEvent::Chat { sender, message });
                     }
                 }
-                Some(Event::Death(_)) => {
+                // Azalea reports a death both when told and when health is 0.
+                Some(Event::Death(_)) if died.is_none_or(|at| at.elapsed() > SAME_DEATH) => {
+                    died = Some(Instant::now());
                     self.log(LogKind::Info, "Died and respawned");
                     let _ = game.send(GameEvent::Death);
                 }

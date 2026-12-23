@@ -36,7 +36,7 @@ The editor points out mistakes and their line as you type.
 | --- | --- |
 | `on start:` | Once, when you press Run |
 | `every 5 seconds:` | At the start, and again 5 seconds after it finishes. Also `ticks`, `minutes` and `hours` |
-| `on chat:` | When someone sends a message. Has `message` and `player` |
+| `on chat:` | When another player sends a message. Has `message` and `player` |
 | `on player join:` | When someone joins the server. Has `player` |
 | `on player quit:` | When someone leaves the server. Has `player` |
 | `on damage:` | When the bot loses health. Has `damage` |

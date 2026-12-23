@@ -146,7 +146,7 @@ impl Body for Fake {
     async fn follow(&self, target: &Entity, distance: f64, _: Duration) -> Did {
         self.did(format!("follow {:?} {distance}", target.name))
     }
-    fn stop_moving(&self) {}
+    async fn stop_moving(&self) {}
     fn jump(&self) {
         self.log("jump".into());
     }
@@ -466,7 +466,7 @@ fn a_repeated_failure_is_logged_once() {
 fn events_run_their_triggers() {
     let fake = Fake::default();
     let chat = |sender: &str, message: &str| GameEvent::Chat {
-        sender: Some(sender.into()),
+        sender: sender.into(),
         message: message.into(),
     };
     fake.events.borrow_mut().extend([

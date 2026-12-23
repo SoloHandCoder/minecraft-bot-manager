@@ -24,10 +24,7 @@ pub type Did<T = ()> = Result<T, String>;
 /// Something that happened to the bot.
 #[derive(Clone, Debug)]
 pub enum GameEvent {
-    Chat {
-        sender: Option<String>,
-        message: String,
-    },
+    Chat { sender: String, message: String },
     Death,
     Damage(f32),
     PlayerJoin(String),
@@ -76,7 +73,7 @@ pub trait Body {
     async fn say(&self, text: &str) -> Did;
     async fn go_to(&self, target: &Value, walk: Walk) -> Did;
     async fn follow(&self, target: &Entity, distance: f64, time: Duration) -> Did;
-    fn stop_moving(&self);
+    async fn stop_moving(&self);
     fn jump(&self);
     async fn look_at(&self, target: &Value) -> Did;
     async fn mine(&self, pos: [i32; 3]) -> Did;
@@ -496,7 +493,7 @@ impl<'p, B: Body> Run<'p, B> {
                 body.follow(&target, distance.max(1.0), time).await
             }
             S::StopMoving => {
-                body.stop_moving();
+                body.stop_moving().await;
                 Ok(())
             }
             S::Jump => {
@@ -868,7 +865,7 @@ impl<'p, B: Body> Run<'p, B> {
                     Value::Text(message.clone())
                 }
                 (EventValue::Player, Some(GameEvent::Chat { sender, .. })) => {
-                    maybe(sender.clone().map(Value::Text))
+                    Value::Text(sender.clone())
                 }
                 (
                     EventValue::Player,
