@@ -1,0 +1,2 @@
+# Windows would otherwise get other line endings, which the tests and scripts read.
+* text=auto eol=lf
