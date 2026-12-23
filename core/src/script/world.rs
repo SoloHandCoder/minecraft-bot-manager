@@ -34,12 +34,16 @@ use super::{
     Print,
     interp::{Body, Did, GameEvent, Walk, Wanted},
     names,
+    near::{BlockSearch, FoundBlock},
     value::{Entity, Trade, Value},
 };
 use crate::{
     bot::{Session, inventory, short},
     trade::{self, Trading},
 };
+
+#[path = "world_near.rs"]
+mod world_near;
 
 const TICK: Duration = Duration::from_millis(50);
 /// How close to get to a block to use it. The game allows 4.5, but from there a
@@ -731,6 +735,18 @@ impl Body for BotBody {
             return Err("the bot can't pay for it, or has no room".into());
         }
         Ok(done as i32 * each)
+    }
+
+    fn search_blocks(&self, search: &BlockSearch) -> Did<Vec<FoundBlock>> {
+        world_near::search(self.client(), search)
+    }
+
+    fn sees(&self, target: &Value) -> bool {
+        self.sees_now(target).unwrap_or(false)
+    }
+
+    fn looks_at(&self, id: i32, target: Option<&Value>) -> bool {
+        self.looks_at_now(id, target).unwrap_or(false)
     }
 }
 

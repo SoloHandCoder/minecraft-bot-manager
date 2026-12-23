@@ -27,11 +27,7 @@ pub enum DataExpr {
         of: Expr,
         which: Which,
     },
-    Except(Expr, Expr),
-    Where(Expr, Cond),
     Mapped(Expr, Expr),
-    Input,
-    InputIndex,
     /// The last one is true for whole numbers only.
     Numbers(Expr, Expr, bool),
     DeepSize(VarRef),

@@ -31,7 +31,7 @@ pub(super) fn is_count(expr: &Expr) -> bool {
 
 /// Whether this alone is already several things. Otherwise `sorted 3, 1 and 2`
 /// has to look further.
-fn is_many(expr: &Expr) -> bool {
+pub(super) fn is_many(expr: &Expr) -> bool {
     match expr {
         Expr::Var(var) => var.list,
         Expr::All(..)
@@ -52,8 +52,6 @@ fn is_many(expr: &Expr) -> bool {
                     _
                 )
                 | DataExpr::Indexes(..)
-                | DataExpr::Except(..)
-                | DataExpr::Where(..)
                 | DataExpr::Mapped(..)
                 | DataExpr::Numbers(..)
                 | DataExpr::Split { .. }
@@ -61,7 +59,7 @@ fn is_many(expr: &Expr) -> bool {
                 | DataExpr::ParsedWith(..)
                 | DataExpr::Args(None)
         ),
-        _ => false,
+        _ => near_syntax::is_list(expr),
     }
 }
 
@@ -725,10 +723,12 @@ impl Scope {
 
     /// What to do with each `input`. Brackets around it are optional.
     fn mapping(&mut self, line: &mut Phrase) -> Parsed<Expr> {
+        let held = std::mem::take(&mut self.held);
         self.inputs += 1;
         let bracket = line.sign("[");
         let value = self.expr(line);
         self.inputs -= 1;
+        self.held = held;
         let value = value?;
         if bracket && !line.sign("]") {
             return Err(format!("a [ is missing its ]{}", line.before()));
@@ -755,7 +755,7 @@ impl Scope {
     }
 
     /// One value, or several unless the first is a list already.
-    fn items(&mut self, line: &mut Phrase) -> Parsed<Expr> {
+    pub(super) fn items(&mut self, line: &mut Phrase) -> Parsed<Expr> {
         self.items_before(line, |_| true)
     }
 
@@ -979,11 +979,8 @@ impl Scope {
             if self.inputs == 0 {
                 return Err("input only works in where, sort, map and transform".into());
             }
-            return some(if line.word("index") {
-                D::InputIndex
-            } else {
-                D::Input
-            });
+            line.at -= 1;
+            return self.near(line);
         }
         for (word, previous) in [("previous", true), ("next", false)] {
             if line.word(word) {
@@ -1320,29 +1317,9 @@ impl Scope {
                 }
             }
         }
-        if line.one_of(&["where", "that match"]) {
-            let close = if line.sign("[") {
-                "]"
-            } else if line.sign("(") {
-                ")"
-            } else {
-                return Err("write this like {list::*} where [input is 5]".into());
-            };
-            self.inputs += 1;
-            let condition = self.cond(line);
-            self.inputs -= 1;
-            let condition = condition?;
-            if !line.sign(close) {
-                return Err(format!("expected \"{close}\"{}", line.before()));
-            }
-            return done(D::Where(value, condition));
-        }
         if line.one_of(&["mapped", "transformed"]) {
             line.expect(&["using", "with"])?;
             return done(D::Mapped(value, self.mapping(line)?));
-        }
-        if line.one_of(&["except", "excluding", "not including"]) {
-            return done(D::Except(value, self.items(line)?));
         }
         Ok((value, false))
     }

@@ -1,6 +1,7 @@
 use super::{
     args::{Command, Type},
     data_ast::{DataCond, DataExpr, DataStatement},
+    near::{NearCond, NearExpr},
     value::Value,
 };
 
@@ -178,6 +179,7 @@ pub enum Expr {
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
     Data(Box<DataExpr>),
+    Near(Box<NearExpr>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -252,4 +254,5 @@ pub enum Cond {
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
     Data(Box<DataCond>),
+    Near(Box<NearCond>),
 }

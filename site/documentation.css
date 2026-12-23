@@ -1,0 +1,67 @@
+/* The documentation page: filters on the left, entries on the right. */
+.syntax { display: grid; grid-template-columns: 250px minmax(0, 1fr); background: var(--head); min-height: 100vh; }
+.syntax small { font-weight: 400; font-size: .8em; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.syntax aside { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; padding: 20px 14px; background: var(--page); border-right: 1px solid var(--line); }
+.syntax aside h2 { font-size: 20px; padding-left: 10px; margin-bottom: 8px; }
+.syntax aside ul { list-style: none; margin: 0 0 28px; padding: 0; }
+.syntax aside button { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 6px 10px; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-left: 6px solid var(--kind, transparent); cursor: pointer; }
+.syntax aside button:hover { background: var(--head); }
+.syntax aside [aria-pressed="true"] { font-weight: 700; background: var(--head); }
+.syntax aside ul:has([aria-pressed="true"]) [aria-pressed="false"] { opacity: .62; }
+.syntax aside :focus-visible { outline-offset: -3px; }
+
+.syntax search { display: block; position: sticky; top: 0; z-index: 1; padding: 12px 20px 8px; background: var(--page); border-bottom: 1px solid var(--line); }
+.bar input { width: 100%; padding: 9px 14px; font: 20px Atkinson, sans-serif; color: var(--text); background: var(--card); border: 1px solid var(--soft); border-radius: 6px; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 34px; margin-top: 4px; font-size: 16px; color: var(--soft); }
+#chips { display: contents; }
+#chips button { padding: 2px 12px; font: 600 15px Atkinson, sans-serif; color: #fff; background: var(--main); border: 0; border-radius: 4px; cursor: pointer; }
+
+#entries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px; }
+#nothing { padding: 40px 20px 0; }
+.syntax .entry { min-width: 0; background: var(--card); border-left: 12px solid var(--kind); scroll-margin-top: 110px; }
+.entry[hidden] { display: none; }
+.entry header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 20px; padding: 10px 16px; background: var(--head); }
+.syntax .entry h2 { margin: 0; font: 600 26px/1.3 Atkinson, sans-serif; }
+.entry h2 a { color: inherit; text-decoration: none; }
+.entry h2 a:hover { text-decoration: underline; }
+.entry h2 small, .entry .from small { color: var(--soft); }
+.syntax .entry p { margin: 0; }
+.entry .from { font-size: 20px; }
+.syntax .entry pre { margin: 0; border-radius: 0; color: var(--code-ink); background: var(--code); padding: 12px 16px; }
+.pattern .value { color: #5fd7b8; } .pattern .sign { color: #9aa093; }
+.entry .about { padding: 16px; max-width: 90ch; }
+.syntax .entry .about p + p { margin-top: 10px; }
+.entry .about a { color: var(--link); }
+.syntax .entry :not(pre) > code { outline: 1px solid var(--line); }
+.syntax .entry h3 { margin: 0; padding: 8px 16px; font-size: 18px; background: var(--head); }
+.entry dl { margin: 0; padding: 8px 16px; }
+.entry dl div { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 4px 16px; padding: 6px 0; }
+.entry dd { margin: 0; }
+.entry summary { padding: 10px 16px; font-weight: 600; cursor: pointer; }
+.entry summary small { color: var(--soft); }
+[role="tablist"] { display: flex; overflow-x: auto; margin: 0 16px; border-bottom: 1px solid var(--line); }
+[role="tab"] { flex: none; padding: 8px 14px; font: 400 16px Atkinson, sans-serif; color: var(--soft); background: none; border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
+[role="tab"][aria-selected="true"] { color: var(--text); font-weight: 700; border-color: var(--text); }
+[role="tab"]:focus-visible { outline-offset: -3px; }
+[role="tabpanel"] { position: relative; padding: 14px 16px 18px; }
+/* Without scripts every example shows, each under its name. */
+[role="tablist"] { display: none; }
+.ready [role="tablist"] { display: flex; }
+.ready [role="tabpanel"] h4 { display: none; }
+[role="tabpanel"] h4 { margin: 0 0 6px; }
+html:not(.ready) :is(.copy, search, aside button) { display: none; }
+.copy { position: absolute; right: 24px; top: 22px; padding: 3px 10px; font: 600 14px Atkinson, sans-serif; color: var(--code-ink); background: #3a4038; border: 0; border-radius: 4px; cursor: pointer; }
+.syntax [role="tabpanel"] pre { padding-right: 90px; }
+
+@media (max-width: 860px) {
+  .syntax { grid-template-columns: 1fr; align-content: start; }
+  .syntax aside { position: static; height: auto; padding: 14px; }
+  .syntax aside h2 { font-size: 20px; }
+  .syntax aside ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 14px; }
+  #entries { padding: 14px 10px; }
+  .syntax .entry { border-left-width: 8px; }
+  .syntax .entry h2 { font-size: 22px; }
+  .entry dl div { grid-template-columns: 1fr; }
+}

@@ -1,15 +1,19 @@
 // Keeps Windows from opening a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Arc;
+mod updates;
+
+use std::{collections::BTreeMap, sync::Arc};
 
 use botcore::{
-    BotConfig, CoreEvent, EventSink, LogLine, Manager, QuickAction, Snapshot, Store,
+    BotConfig, ConsoleLine, CoreEvent, EventSink, LogLine, MINECRAFT_VERSION, Manager, QuickAction,
+    ScriptSettings, Settings, Snapshot, Store,
     auth::{self, AccountView},
     check_syntax,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager as _, RunEvent, State};
+use tauri_plugin_opener::OpenerExt;
 
 type App<'a> = State<'a, Arc<Manager>>;
 /// Errors reach the window as text that can be shown as it is.
@@ -69,8 +73,89 @@ fn run_script(app: App, id: &str, name: &str) -> Reply<()> {
 }
 
 #[tauri::command]
-fn stop_script(app: App, id: &str) -> Reply<()> {
-    app.stop_script(id).map_err(text)
+fn stop_script(app: App, id: &str, name: Option<&str>) -> Reply<()> {
+    app.stop_script(id, name).map_err(text)
+}
+
+#[tauri::command]
+fn start_script(app: App, name: &str) -> Reply<()> {
+    app.start_script(name).map_err(text)
+}
+
+#[tauri::command]
+fn halt_script(app: App, name: &str) {
+    app.halt_script(name);
+}
+
+#[tauri::command]
+fn global_scripts(app: App) -> Vec<String> {
+    app.global_scripts()
+}
+
+#[tauri::command]
+fn script_settings(app: App) -> Reply<BTreeMap<String, ScriptSettings>> {
+    app.store().script_settings().map_err(text)
+}
+
+#[tauri::command]
+fn save_script_settings(app: App, name: &str, settings: ScriptSettings) -> Reply<()> {
+    app.store()
+        .save_script_settings(name, settings)
+        .map_err(text)
+}
+
+#[tauri::command]
+fn console_log(app: App) -> Vec<ConsoleLine> {
+    app.console_log()
+}
+
+#[tauri::command]
+fn console_input(app: App, bot: Option<&str>, text: &str) -> Reply<()> {
+    app.console_input(bot, text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_settings(app: App) -> Reply<Settings> {
+    app.store().settings().map_err(text)
+}
+
+#[tauri::command]
+fn save_settings(app: App, settings: Settings) -> Reply<()> {
+    app.save_settings(&settings).map_err(text)
+}
+
+#[derive(Serialize)]
+struct Version {
+    id: String,
+    label: String,
+}
+
+#[tauri::command]
+fn minecraft_versions() -> Vec<Version> {
+    vec![Version {
+        id: MINECRAFT_VERSION.into(),
+        label: MINECRAFT_VERSION.into(),
+    }]
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    version: String,
+    data_dir: String,
+}
+
+#[tauri::command]
+fn app_info(handle: AppHandle, app: App) -> AppInfo {
+    AppInfo {
+        version: handle.package_info().version.to_string(),
+        data_dir: app.store().dir().display().to_string(),
+    }
+}
+
+#[tauri::command]
+fn open_data_dir(handle: AppHandle, app: App) -> Reply<()> {
+    let dir = app.store().dir().display().to_string();
+    handle.opener().open_path(dir, None::<&str>).map_err(text)
 }
 
 #[tauri::command]
@@ -159,6 +244,7 @@ async fn begin_sign_in(handle: AppHandle, app: App<'_>) -> Reply<SignInCode> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
@@ -166,7 +252,11 @@ fn main() {
                 let _ = handle.emit("bot", event);
             });
             let manager = Manager::new(Store::open(dir)?, sink)?;
+            let auto_update = manager.store().settings()?.auto_update;
             app.manage(Arc::new(manager));
+            if auto_update && !cfg!(debug_assertions) {
+                updates::update_at_start(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -179,6 +269,20 @@ fn main() {
             bot_log,
             run_script,
             stop_script,
+            start_script,
+            halt_script,
+            global_scripts,
+            script_settings,
+            save_script_settings,
+            console_log,
+            console_input,
+            get_settings,
+            save_settings,
+            minecraft_versions,
+            app_info,
+            open_data_dir,
+            updates::check_update,
+            updates::install_update,
             quick_action,
             list_scripts,
             read_script,

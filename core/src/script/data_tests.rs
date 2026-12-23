@@ -450,3 +450,41 @@ fn counted_items_can_come_from_variables() {
     assert_eq!(log.len(), 2);
     assert_eq!(log[0], log[1]);
 }
+
+#[test]
+fn lists_and_searches_work_together() {
+    all_show(&[
+        (
+            "first 2 elements of (all entities sorted by distance)",
+            "Steve and zombie",
+        ),
+        (
+            "reversed all mobs where [input is not a cow]",
+            "librarian villager and zombie",
+        ),
+        (
+            "(1, 2 and 3) where [input is in ((1 and 2) mapped using [input + 1])]",
+            "2 and 3",
+        ),
+        (
+            "join names of all mobs in radius 10 with \"/\"",
+            "zombie/librarian villager",
+        ),
+        ("nearest cow within 1 block otherwise \"none\"", "none"),
+        ("amount of (1, 2 and 3) except 2", "2"),
+        ("amount of words of \"a b c\"", "3"),
+    ]);
+    for yes in [
+        "any of 1, 2 and 3 is 2",
+        "all of (1, 2 and 3) are less than 4",
+        "none of 1 and 2 is 3",
+        "nearest player is in radius 10 of bot and 1 is in (1 and 2)",
+    ] {
+        assert!(check(yes), "{yes}");
+    }
+    let log = play(
+        "set {_l::*} to all entities\nremove all zombies from {_l::*}\nprint {_l::*}\n\
+         sort {_l::*} in descending order by distance to input\nprint 1 if {_l::*} contains cow",
+    );
+    assert_eq!(log[0], "Steve, librarian villager and cow", "{log:?}");
+}

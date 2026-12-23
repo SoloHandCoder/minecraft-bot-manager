@@ -609,10 +609,8 @@ impl<'p, B: Body> Run<'p, B> {
         work: Later<'_, Did<T>>,
     ) -> Did<T> {
         self.breathe().await;
-        frame.inputs.borrow_mut().push((index, value));
-        let result = work.await;
-        frame.inputs.borrow_mut().pop();
-        result
+        let _looking = near_run::Looking::at(frame, index, value);
+        work.await
     }
 
     /// Picks things out of a list.
@@ -693,23 +691,6 @@ impl<'p, B: Body> Run<'p, B> {
                 D::Elements(which, list) => {
                     let list = self.entries(list, frame).await?;
                     self.pick(which, list, frame).await?
-                }
-                D::Except(list, without) => {
-                    let mut list = self.entries(list, frame).await?;
-                    let without = self.eval(without, frame).await?.into_list();
-                    pairs(list.len(), without.len())?;
-                    list.retain(|(_, v)| !without.iter().any(|w| w.same(v)));
-                    list
-                }
-                D::Where(list, condition) => {
-                    let mut kept = Vec::new();
-                    for entry in self.entries(list, frame).await? {
-                        let work = self.cond(condition, frame);
-                        if self.with_input(entry.clone(), frame, work).await? {
-                            kept.push(entry);
-                        }
-                    }
-                    kept
                 }
                 D::Mapped(list, by) => {
                     let mut list = self.entries(list, frame).await?;
@@ -822,14 +803,6 @@ impl<'p, B: Body> Run<'p, B> {
                     Value::Item(item_name(&item)?, whole(count))
                 }
                 D::Whether(condition) => Value::Bool(self.cond(condition, frame).await?),
-                D::Input => {
-                    let inputs = frame.inputs.borrow();
-                    inputs.last().map_or(Value::None, |(_, v)| v.clone())
-                }
-                D::InputIndex => {
-                    let inputs = frame.inputs.borrow();
-                    inputs.last().map_or(Value::None, |(i, _)| index_value(i))
-                }
                 D::DeepSize(var) => {
                     let name = self.var_name(var, frame).await?;
                     let size = self.read_vars(var, frame, |vars| vars.deep_size(&name));
