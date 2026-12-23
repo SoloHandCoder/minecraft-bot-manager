@@ -68,6 +68,9 @@ impl Body for Fake {
     fn username(&self) -> String {
         "Miner".into()
     }
+    fn world(&self) -> Option<String> {
+        Some("overworld".into())
+    }
     fn position(&self) -> Option<[f64; 3]> {
         Some([0.5, 64.0, 0.5])
     }
@@ -242,6 +245,7 @@ fn values_read_like_english() {
         ("\"a\" + 1", "a1"),
         ("90 seconds", "1.5 minutes"),
         ("bot's name", "Miner"),
+        ("bot's world", "overworld"),
         ("bot's position", "0.5, 64, 0.5"),
         ("health of bot", "20"),
         ("bot's held item", "2 bread"),
@@ -501,6 +505,49 @@ on death:
             "ouch 3.5",
             "say hi Zed",
             "say visited 1 time"
+        ]
+    );
+}
+
+#[test]
+fn texts_can_hold_list_entries_with_a_value_as_name() {
+    let log = play(
+        "set {_who} to \"Steve\"
+set {points::%{_who}%} to 3
+print \"%{_who}% has %{points::%{_who}%}% of 100%%\"
+print \"{%{_who}%}\"",
+    );
+    assert_eq!(log, ["Steve has 3 of 100%", "{Steve}"]);
+}
+
+#[test]
+fn event_values_have_their_skript_names() {
+    let fake = Fake::default();
+    fake.events.borrow_mut().extend([
+        GameEvent::Chat {
+            sender: "Steve".into(),
+            message: "hi".into(),
+        },
+        GameEvent::Damage(2.0),
+        GameEvent::PlayerQuit("Alex".into()),
+    ]);
+    let log = play_with(
+        "on chat:
+    print \"%event-player% %event-message% %event-world%\"
+    go to event-player
+on damage:
+    print \"%event-damage% %event-world%\"
+on quit:
+    print \"%event-player% %event-world%\"",
+        &fake,
+    );
+    assert_eq!(
+        log,
+        [
+            "Steve hi overworld",
+            "go to Steve",
+            "2 overworld",
+            "Alex overworld"
         ]
     );
 }

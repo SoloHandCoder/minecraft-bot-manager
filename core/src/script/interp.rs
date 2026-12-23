@@ -53,6 +53,8 @@ pub trait Body {
     async fn next_event(&self) -> Option<GameEvent>;
 
     fn username(&self) -> String;
+    /// Such as `overworld`.
+    fn world(&self) -> Option<String>;
     fn position(&self) -> Option<[f64; 3]>;
     fn health(&self) -> Option<f64>;
     fn food(&self) -> Option<f64>;
@@ -860,6 +862,7 @@ impl<'p, B: Body> Run<'p, B> {
                 Value::List(list)
             }
             Expr::Bot => maybe(body.position().map(Value::Place)),
+            Expr::EventValue(EventValue::World) => maybe(body.world().map(Value::Text)),
             Expr::EventValue(which) => match (which, &frame.event) {
                 (EventValue::Message, Some(GameEvent::Chat { message, .. })) => {
                     Value::Text(message.clone())
@@ -1098,6 +1101,7 @@ impl<'p, B: Body> Run<'p, B> {
             Prop::Y => axis(1),
             Prop::Z => axis(2),
             Prop::Name => Value::Text(body.username()),
+            Prop::World => body.world().map_or(Value::None, Value::Text),
             Prop::Inventory => items(body.inventory()),
             Prop::HeldItem => body
                 .held_item()

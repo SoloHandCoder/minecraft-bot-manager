@@ -163,10 +163,12 @@ pub enum EventValue {
     Message,
     Player,
     Damage,
+    World,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Prop {
+    World,
     Health,
     Food,
     Level,

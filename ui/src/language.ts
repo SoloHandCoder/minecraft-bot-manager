@@ -109,8 +109,11 @@ const VALUES: [string, string][] = [
   ["block below bot", "The block it stands on"],
   ["distance to ", "In blocks"],
   ["random integer between 1 and 10", "A random number"],
-  ["message", "What was said, inside on chat"],
-  ["player", "Who said it, inside on chat"],
+  ["bot's world", "Such as overworld"],
+  ["event-message", "What was said, inside on chat"],
+  ["event-player", "Who said it, joined or left"],
+  ["event-damage", "Health lost, inside on damage"],
+  ["event-world", "The world the bot is in"],
   ["loop-value", "The current thing in a loop"],
   ["trades of nearest villager", "What a villager offers"],
 ];

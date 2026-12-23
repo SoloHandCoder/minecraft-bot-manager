@@ -74,15 +74,23 @@ pub fn tokens(line: &str) -> Result<Vec<Token>, String> {
 }
 
 /// Reads a text and how long it was. `""` inside it stands for one quote, and
-/// quotes inside `%...%` belong to the expression there.
+/// quotes inside `%...%` belong to the expression there. So does the `%` of a
+/// variable in it, as in `%{list::%player%}%`.
 fn quoted(input: &str) -> Result<(String, usize), String> {
     let mut text = String::new();
     let mut percent = false;
+    let mut depth = 0;
     let mut chars = input.char_indices().skip(1).peekable();
     while let Some((i, c)) = chars.next() {
         match c {
             '%' => {
-                percent = !percent;
+                if depth == 0 {
+                    percent = !percent;
+                }
+                text.push(c);
+            }
+            '{' | '}' if percent => {
+                depth = nested(depth, c);
                 text.push(c);
             }
             '"' if percent => text.push(c),
@@ -99,6 +107,31 @@ fn quoted(input: &str) -> Result<(String, usize), String> {
     } else {
         "a text is missing its closing \"".into()
     })
+}
+
+/// How many brackets deep it is after `c`.
+fn nested(depth: usize, c: char) -> usize {
+    match c {
+        '{' => depth + 1,
+        '}' => depth.saturating_sub(1),
+        _ => depth,
+    }
+}
+
+/// Splits at each `%`, so that every second piece is an expression.
+pub fn split_percent(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let (mut start, mut depth) = (0, 0);
+    for (i, c) in text.char_indices() {
+        if c == '%' && depth == 0 {
+            pieces.push(&text[start..i]);
+            start = i + 1;
+        } else if pieces.len() % 2 == 1 {
+            depth = nested(depth, c);
+        }
+    }
+    pieces.push(&text[start..]);
+    pieces
 }
 
 fn closing_bracket(input: &str) -> Option<usize> {

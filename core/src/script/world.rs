@@ -20,6 +20,7 @@ use azalea::{
     },
     player::GameProfileComponent,
     registry::builtin::{BlockKind, ItemKind},
+    world::WorldName,
 };
 use tokio::{
     sync::{
@@ -270,6 +271,11 @@ impl Body for BotBody {
 
     fn username(&self) -> String {
         self.client().username()
+    }
+
+    fn world(&self) -> Option<String> {
+        let name = self.client().component::<WorldName>().ok()?;
+        Some(short(&name.to_string()).replace('_', " "))
     }
 
     fn position(&self) -> Option<[f64; 3]> {

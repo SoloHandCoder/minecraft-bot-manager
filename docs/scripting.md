@@ -36,11 +36,15 @@ The editor points out mistakes and their line as you type.
 | --- | --- |
 | `on start:` | Once, when you press Run |
 | `every 5 seconds:` | At the start, and again 5 seconds after it finishes. Also `ticks`, `minutes` and `hours` |
-| `on chat:` | When another player sends a message. Has `message` and `player` |
-| `on player join:` | When someone joins the server. Has `player` |
-| `on player quit:` | When someone leaves the server. Has `player` |
-| `on damage:` | When the bot loses health. Has `damage` |
+| `on chat:` | When another player sends a message. Has `event-message` and `event-player` |
+| `on player join:` | When someone joins the server. Has `event-player` |
+| `on player quit:` | When someone leaves the server. Has `event-player` |
+| `on damage:` | When the bot loses health. Has `event-damage` |
 | `on death:` | When the bot has died |
+
+These can also be written without `event-`. Every event has `event-world` too.
+The [documentation](https://solohandcoder.github.io/minecraft-bot-manager/documentation.html)
+lists them all, with examples.
 
 Lines outside any event run at the start, so a short script doesn't need
 `on start:`.

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{
     ast::*,
-    lexer::{Token, tokens},
+    lexer::{Token, split_percent, tokens},
     names,
     value::Value,
 };
@@ -840,7 +840,11 @@ impl Scope {
     /// Splits a text at its `%...%`.
     fn text(&mut self, text: &str) -> Parsed<Vec<Part>> {
         let mut parts = Vec::new();
-        for (i, piece) in text.split('%').enumerate() {
+        let pieces = split_percent(text);
+        if pieces.len().is_multiple_of(2) {
+            return Err("there is a single %. Write %% for a percent sign".into());
+        }
+        for (i, piece) in pieces.into_iter().enumerate() {
             if i % 2 == 0 {
                 if !piece.is_empty() {
                     parts.push(Part::Fixed(piece.to_owned()));
@@ -854,9 +858,6 @@ impl Scope {
                 line.end()?;
                 parts.push(Part::Expr(value));
             }
-        }
-        if text.matches('%').count() % 2 == 1 {
-            return Err("there is a single %. Write %% for a percent sign".into());
         }
         Ok(parts)
     }
@@ -1192,16 +1193,23 @@ impl Scope {
 
     fn event_value(&mut self, line: &mut Phrase) -> Parsed<Option<Expr>> {
         let start = line.at;
-        let (value, events, name): (_, &[Event], _) = if line.word("message") {
+        let (value, events, name): (_, &[Event], _) = if line.one_of(&["message", "event-message"])
+        {
             (EventValue::Message, &[Event::Chat], "message")
-        } else if line.one_of(&["sender", "player"]) {
+        } else if line.one_of(&["player", "event-player", "sender"]) {
             (
                 EventValue::Player,
                 &[Event::Chat, Event::PlayerJoin, Event::PlayerQuit],
                 "player",
             )
-        } else if line.word("damage") {
+        } else if line.one_of(&["damage", "event-damage"]) {
             (EventValue::Damage, &[Event::Damage], "damage")
+        } else if line.word("event-world") {
+            // Every event has this one, but a function isn't an event.
+            if self.event.is_some() {
+                return Ok(Some(Expr::EventValue(EventValue::World)));
+            }
+            return Err("event-world only works inside an event. Use bot's world".into());
         } else {
             return Ok(None);
         };
@@ -1212,6 +1220,7 @@ impl Scope {
         Err(match value {
             EventValue::Message => "there is only a message inside on chat".into(),
             EventValue::Damage => "there is only damage inside on damage".into(),
+            EventValue::World => unreachable!("handled above"),
             EventValue::Player => format!(
                 "there is only a {name} inside on chat, on join and on quit. \
                  Elsewhere, write nearest player or player named \"Steve\""
@@ -1501,6 +1510,7 @@ fn prop(line: &mut Phrase) -> Option<Prop> {
         (&["y-coordinate", "y"], Prop::Y),
         (&["z-coordinate", "z"], Prop::Z),
         (&["name"], Prop::Name),
+        (&["world"], Prop::World),
         (&["type", "kind"], Prop::Type),
         (&["amount", "count"], Prop::Amount),
         (&["profession", "job"], Prop::Profession),
@@ -1690,6 +1700,24 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn the_syntax_pages_only_show_scripts_that_work() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/syntax");
+        let mut count = 0;
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let page = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            for rest in page.split("```sk\n").skip(1) {
+                let example = rest.split("```").next().unwrap();
+                parse(example).unwrap_or_else(|e| panic!("{}: {e} in\n{example}", path.display()));
+                count += 1;
+            }
+        }
+        assert!(count > 100);
     }
 
     #[test]
