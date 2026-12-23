@@ -331,7 +331,9 @@ on start:
 	print double(4)
 ```
 
-Values can have a type and a default: `function store(item: item, count: number = 64):`.
+Values can have a type and a default: `function store(item: item, count: number = 64):`. So can what comes back: `function double(n: number) :: number:`.
+
+All your scripts can use a function, so you can keep the ones you like in a script of their own. Write `local function` for one that only its own script can use.
 A plural type, such as `items`, takes a list.
 
 ## Commands

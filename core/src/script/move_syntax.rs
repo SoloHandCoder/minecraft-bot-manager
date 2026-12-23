@@ -1125,7 +1125,11 @@ fn negated(negate: bool, cond: WorldCond) -> Cond {
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
+    use super::super::*;
+
+    fn parse(source: &str) -> Result<Program, String> {
+        super::super::parse(source, &[])
+    }
 
     #[test]
     fn moving_and_places_are_understood() {

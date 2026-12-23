@@ -29,22 +29,36 @@ const TOO_MANY_STEPS: usize = 20_000;
 /// Words and signs in one line.
 const TOO_LONG: usize = 2000;
 
-pub fn parse(source: &str) -> Result<Program, String> {
+/// Reads a script. It can use the functions of others, which are given by name.
+pub fn parse(source: &str, others: &[(String, String)]) -> Result<Program, String> {
+    let mut others: Vec<(&str, Vec<Block>)> = others
+        .iter()
+        .filter(|(_, source)| source.to_lowercase().contains("function"))
+        .filter_map(|(name, source)| {
+            // One with a mistake shouldn't stop the rest from working.
+            let lines = read_lines(source).ok()?;
+            let (blocks, _) = nest(&lines, 0, 0).ok()?;
+            let functions = blocks.into_iter().filter(data_parse::is_function);
+            Some((name.as_str(), functions.collect()))
+        })
+        .collect();
     let lines = read_lines(source)?;
     let (blocks, _) = nest(&lines, 0, 0)?;
+    // The other scripts can use the functions of this one.
+    let (own, blocks): (Vec<_>, Vec<_>) = blocks.into_iter().partition(data_parse::is_function);
     let mut parser = Scope::default();
     let mut program = Program::default();
     // Functions can be used above where they are written.
-    for block in &blocks {
-        if data_parse::is_function(block) {
-            parser.announce(block)?;
-        }
+    for block in &own {
+        parser.announce(block)?;
+    }
+    parser.announce_others(&others, None);
+    for block in &own {
+        program.functions.push(parser.function(block)?);
     }
     let mut start = Vec::new();
     for block in &blocks {
-        if data_parse::is_function(block) {
-            program.functions.push(parser.function(block)?);
-        } else if block.starts_with("variables") && block.opens && block.tokens.len() == 1 {
+        if block.starts_with("variables") && block.opens && block.tokens.len() == 1 {
             program.defaults.extend(parser.defaults(block)?);
         } else if block.starts_with("command") {
             let (command, body) = parser.command(block)?;
@@ -77,7 +91,53 @@ pub fn parse(source: &str) -> Result<Program, String> {
             },
         );
     }
+    others.push((THIS_SCRIPT, own));
+    add_called(&mut program, parser.called, &others)?;
     Ok(program)
+}
+
+/// How the script itself is called where its name is needed. No script can have
+/// this name.
+const THIS_SCRIPT: &str = "";
+
+/// Adds the functions of other scripts that are used, and those they use.
+fn add_called(
+    program: &mut Program,
+    mut called: Vec<FunctionKey>,
+    others: &[(&str, Vec<Block>)],
+) -> Parsed<()> {
+    let mut added = HashSet::new();
+    while let Some(key) = called.pop() {
+        let (Some(script), name) = &key else {
+            continue;
+        };
+        if !added.insert(key.clone()) {
+            continue;
+        }
+        let (_, blocks) = others
+            .iter()
+            .find(|(other, _)| other == script)
+            .expect("it was announced");
+        let mut scope = Scope {
+            script: Some(script.clone()),
+            ..Default::default()
+        };
+        let mistake = |e| format!("{name} has a mistake in \"{script}\". {e}");
+        for block in blocks {
+            scope.announce(block).map_err(mistake)?;
+        }
+        scope.announce_others(others, Some(script));
+        for block in blocks {
+            if data_parse::function_name(block).as_ref() != Some(name) {
+                continue;
+            }
+            let mut function = scope.function(block).map_err(mistake)?;
+            function.script = Some(script.clone());
+            program.functions.push(function);
+        }
+        called.append(&mut scope.called);
+    }
+    Ok(())
 }
 
 struct RawLine {
@@ -416,6 +476,10 @@ fn any_name(name: &str) -> bool {
 #[derive(Default)]
 struct Scope {
     functions: HashMap<String, data_parse::Takes>,
+    /// The functions that were used so far.
+    called: Vec<FunctionKey>,
+    /// The script this is in, if it is another one.
+    script: Option<String>,
     event: Option<Event>,
     in_function: bool,
     /// What each loop we are inside goes over, such as "block".
@@ -439,6 +503,15 @@ struct Scope {
 }
 
 impl Scope {
+    fn announce_others(&mut self, others: &[(&str, Vec<Block>)], except: Option<&str>) {
+        for (script, blocks) in others {
+            if Some(*script) != except {
+                let shared = blocks.iter().filter(|b| !data_parse::is_local(b));
+                shared.for_each(|b| self.announce_other(b, script));
+            }
+        }
+    }
+
     fn body<'b>(&mut self, blocks: impl IntoIterator<Item = &'b Block>) -> Parsed<Vec<Line>> {
         let mut lines = Vec::new();
         let mut needs_then: Option<&Block> = None;
@@ -1599,6 +1672,10 @@ fn labels(list: &Expr) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(source: &str) -> Result<Program, String> {
+        super::parse(source, &[])
+    }
 
     fn error(source: &str) -> String {
         parse(source).expect_err(source)

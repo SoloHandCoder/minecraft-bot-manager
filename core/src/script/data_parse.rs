@@ -1,6 +1,8 @@
 //! Parses lists, texts, numbers, time, commands and the finer points of
 //! control flow.
 
+use std::collections::hash_map::Entry;
+
 use super::*;
 use crate::script::{
     args::{self, Arg, Command, Pattern, Type},
@@ -89,8 +91,11 @@ fn case(line: &mut Phrase) -> Option<Case> {
 }
 
 /// The arguments a function takes.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Takes {
+    /// The scripts it is in, if those are others. It can only be used when
+    /// there is just one.
+    scripts: Vec<String>,
     least: usize,
     most: usize,
     /// Its only argument is a list, so several values can be written.
@@ -104,9 +109,15 @@ struct RawParam<'t> {
     default: Option<&'t [Token]>,
 }
 
-/// `function name(a: text, b: number = 5)`. The types are allowed but not
+struct Signature<'t> {
+    name: String,
+    params: Vec<RawParam<'t>>,
+    gives: Option<(Type, bool)>,
+}
+
+/// `function name(a: text, b: number = 5) :: text`. The types are allowed but not
 /// needed.
-fn signature(tokens: &[Token]) -> Parsed<(String, Vec<RawParam<'_>>)> {
+fn signature(tokens: &[Token]) -> Parsed<Signature<'_>> {
     let mut line = Phrase::new(tokens);
     line.word("local");
     line.word("function");
@@ -156,10 +167,25 @@ fn signature(tokens: &[Token]) -> Parsed<(String, Vec<RawParam<'_>>)> {
         }
     }
     // Skript puts the return type here.
+    let typed = line.sign(":") | line.one_of(&["returns", "->"]);
     while line.sign(":") {}
-    while line.any_word().is_some() {}
+    let words: Vec<&str> = std::iter::from_fn(|| line.any_word()).collect();
     line.end()?;
-    Ok((name, params))
+    let gives = args::named(&words.join(" ")).filter(|_| typed);
+    Ok(Signature {
+        name,
+        params,
+        gives,
+    })
+}
+
+pub(super) fn function_name(block: &Block) -> Option<String> {
+    Some(signature(&block.tokens).ok()?.name)
+}
+
+/// Whether other scripts can't use it.
+pub(super) fn is_local(block: &Block) -> bool {
+    block.starts_with("local")
 }
 
 pub(super) fn is_function(block: &Block) -> bool {
@@ -223,8 +249,36 @@ impl Scope {
     /// Remembers which functions there are, as they can be used above where
     /// they are written.
     pub(super) fn announce(&mut self, block: &Block) -> Parsed<()> {
-        let (name, params) = signature(&block.tokens).map_err(|e| block.error(e))?;
+        let (name, takes) = Self::takes(block, None)?;
+        if self.functions.insert(name.clone(), takes).is_some() {
+            return Err(block.error(format!("there are two functions called {name}")));
+        }
+        Ok(())
+    }
+
+    /// The same for a function of another script. The script's own come first.
+    pub(super) fn announce_other(&mut self, block: &Block, script: &str) {
+        let Ok((name, takes)) = Self::takes(block, Some(script)) else {
+            return;
+        };
+        match self.functions.entry(name) {
+            Entry::Vacant(free) => {
+                free.insert(takes);
+            }
+            Entry::Occupied(mut known) => {
+                let scripts = &mut known.get_mut().scripts;
+                if !scripts.is_empty() {
+                    scripts.push(script.to_owned());
+                }
+            }
+        }
+    }
+
+    fn takes(block: &Block, script: Option<&str>) -> Parsed<(String, Takes)> {
+        let Signature { name, params, .. } =
+            signature(&block.tokens).map_err(|e| block.error(e))?;
         let takes = Takes {
+            scripts: script.map(str::to_owned).into_iter().collect(),
             least: params
                 .iter()
                 .rposition(|p| p.default.is_none())
@@ -232,14 +286,15 @@ impl Scope {
             most: params.len(),
             one_list: params.len() == 1 && params[0].many,
         };
-        if self.functions.insert(name.clone(), takes).is_some() {
-            return Err(block.error(format!("there are two functions called {name}")));
-        }
-        Ok(())
+        Ok((name, takes))
     }
 
     pub(super) fn function(&mut self, block: &Block) -> Parsed<Function> {
-        let (name, raw) = signature(&block.tokens).map_err(|e| block.error(e))?;
+        let Signature {
+            name,
+            params: raw,
+            gives,
+        } = signature(&block.tokens).map_err(|e| block.error(e))?;
         block.need_body()?;
         self.event = None;
         let mut params = Vec::new();
@@ -262,7 +317,9 @@ impl Scope {
         self.in_function = false;
         Ok(Function {
             name,
+            script: None,
             params,
+            gives,
             body: body?,
         })
     }
@@ -1525,14 +1582,14 @@ impl Scope {
                 return Err(format!("a ( is missing its ){}", line.before()));
             }
         }
-        let own = self.functions.get(name).copied();
-        if let Some(takes) = own
+        let own = self.functions.get(name).cloned();
+        if let Some(takes) = &own
             && takes.one_list
             && args.len() > 1
         {
             args = vec![Expr::Many(args)];
         }
-        let (least, most) = match own {
+        let (least, most) = match &own {
             Some(takes) => (takes.least, takes.most),
             None => match name {
                 "location" | "place" | "vector" => (3, 3),
@@ -1552,8 +1609,25 @@ impl Scope {
                 args.len()
             ));
         }
-        if own.is_some() {
-            return Ok(Expr::Call(name.to_owned(), args));
+        if let Some(takes) = own {
+            if takes.scripts.len() > 1 {
+                let name_of = |script: &String| match script.as_str() {
+                    THIS_SCRIPT => "this script".to_owned(),
+                    script => format!("\"{script}\""),
+                };
+                let scripts: Vec<_> = takes.scripts.iter().map(name_of).collect();
+                return Err(format!(
+                    "{name} is a function in {}. Give one another name, or write local before it",
+                    scripts.join(" and ")
+                ));
+            }
+            let script = match takes.scripts.into_iter().next() {
+                Some(script) => Some(script).filter(|s| s != THIS_SCRIPT),
+                None => self.script.clone(),
+            };
+            let key = (script, name.to_owned());
+            self.called.push(key.clone());
+            return Ok(Expr::Call(key, args));
         }
         Ok(match name {
             "location" | "place" | "vector" => {
@@ -1603,6 +1677,10 @@ fn loop_word(line: &mut Phrase) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(source: &str) -> Result<Program, String> {
+        super::parse(source, &[])
+    }
 
     #[test]
     fn mistakes_are_explained() {

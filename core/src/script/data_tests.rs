@@ -488,3 +488,77 @@ fn lists_and_searches_work_together() {
     );
     assert_eq!(log[0], "Steve, librarian villager and cow", "{log:?}");
 }
+
+fn with_others(source: &str, others: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    let others: Vec<_> = (others.iter())
+        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .collect();
+    crate::script::check_syntax(source, &others)?;
+    let fake = Fake::default();
+    let stop = CancellationToken::new();
+    let outcome = crate::script::run(source, &others, &stop, &fake, &Default::default());
+    assert_eq!(outcome, Outcome::Finished, "{source}");
+    Ok(fake.log.take())
+}
+
+#[test]
+fn scripts_share_functions_unless_they_are_local() {
+    let math = "options:\n\tby: 2\nfunction double(n: number) :: number:\n\
+                \treturn times({_n}, {@by})\n\
+                local function times(a, b):\n\treturn {_a} * {_b}\n\
+                function fact(n: number) :: number:\n\tif {_n} < 2:\n\t\treturn 1\n\
+                \treturn {_n} * fact({_n} - 1)\nprint \"not run\"";
+    let play = |source| with_others(source, &[("Math", math), ("Broken", "function (((:\nfly")]);
+    assert_eq!(play("print double(4)").unwrap(), ["8"]);
+    assert_eq!(play("print fact(5)").unwrap(), ["120"]);
+    // The script's own come first, and don't change the other's.
+    let own = "function times(a, b):\n\treturn 0\nprint times(1, 1)\nprint double(1)";
+    assert_eq!(play(own).unwrap(), ["0", "2"]);
+    let e = play("print times(1, 2)").unwrap_err();
+    assert!(e.contains("no function called times"), "{e}");
+    assert!(
+        play("print double()")
+            .unwrap_err()
+            .contains("takes 1 value")
+    );
+}
+
+#[test]
+fn functions_of_two_scripts_can_use_each_other() {
+    let even = "function even(n):\n\tif {_n} is 0:\n\t\treturn \"yes\"\n\treturn odd({_n} - 1)";
+    let odd = "function odd(n):\n\tif {_n} is 0:\n\t\treturn \"no\"\n\treturn even({_n} - 1)\n\
+               print even(3)";
+    assert_eq!(with_others(odd, &[("Even", even)]).unwrap(), ["no"]);
+}
+
+#[test]
+fn mistakes_in_other_scripts_say_where_they_are() {
+    let good = "function f():\n\treturn 1";
+    let e = with_others("print f()", &[("A", good), ("B", good)]).unwrap_err();
+    assert!(e.contains("\"A\" and \"B\""), "{e}");
+    let e = with_others("print f()", &[("A", "function f():\n\tfly")]).unwrap_err();
+    assert!(
+        e.contains("mistake in \"A\"") && e.contains("Line 2"),
+        "{e}"
+    );
+    // Only matters once it is used.
+    assert!(with_others("print 1", &[("A", "function f():\n\tfly")]).is_ok());
+    let fails = "function f():\n\t\n\topen \"a\" + 1";
+    let log = with_others("f()", &[("A", fails)]).unwrap();
+    assert!(log[0].starts_with("Line 3 of \"A\": "), "{log:?}");
+}
+
+#[test]
+fn functions_give_back_the_type_they_say() {
+    let f = |kind: &str, value: &str| {
+        play(&format!(
+            "function f() {kind}:\n\treturn {value}\nprint f()"
+        ))
+        .join(", ")
+    };
+    assert_eq!(f(":: number", "\"5\""), "5");
+    assert_eq!(f("returns text", "5"), "5");
+    assert_eq!(f(":: numbers", "1, 2 and 3"), "1, 2 and 3");
+    assert!(f(":: number", "\"a\"").contains("should give back a number"));
+    assert!(f(":: number", "1 and 2").contains("not a list"));
+}

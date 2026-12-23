@@ -1157,7 +1157,7 @@ mod tests {
             let tokens = tokens(text).unwrap();
             assert_eq!(time_of_day(&mut Phrase::new(&tokens)), Ok(ticks), "{text}");
         }
-        assert!(parse("at 25:00:\n\tjump").is_err());
+        assert!(parse("at 25:00:\n\tjump", &[]).is_err());
     }
 
     #[test]
@@ -1189,7 +1189,7 @@ mod tests {
                 "the distance has",
             ),
         ] {
-            let got = parse(source).expect_err(source);
+            let got = parse(source, &[]).expect_err(source);
             assert!(got.contains(expected), "{source:?} gave {got:?}");
         }
     }

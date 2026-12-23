@@ -147,6 +147,24 @@ impl Store {
         fs::read_to_string(&path).map_err(|e| io(&path, e))
     }
 
+    /// The scripts whose functions this one can use. One that can't be read is
+    /// left out.
+    pub fn other_scripts(&self, name: &str) -> Vec<(String, String)> {
+        let names = self.list_scripts().unwrap_or_default();
+        let others = names.into_iter().filter(|other| other != name);
+        others
+            .filter_map(|other| {
+                let source = self.read_script(&other).ok()?;
+                Some((other, source))
+            })
+            .collect()
+    }
+
+    /// Finds the first mistake in a script.
+    pub fn check_script(&self, name: &str, source: &str) -> Result<()> {
+        crate::check_syntax(source, &self.other_scripts(name)).map_err(Error::Invalid)
+    }
+
     pub fn save_script(&self, name: &str, source: &str) -> Result<()> {
         write_atomic(&self.script_path(name)?, source.as_bytes(), false)
     }
@@ -245,7 +263,7 @@ mod tests {
     #[test]
     fn starter_scripts_have_no_mistakes() {
         for (name, source) in STARTER_SCRIPTS {
-            crate::check_syntax(source).unwrap_or_else(|e| panic!("{name}: {e}"));
+            crate::check_syntax(source, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 

@@ -175,7 +175,7 @@ fn places_can_be_worked_out() {
 }
 
 fn parser_refuses(expr: &str) -> bool {
-    crate::script::check_syntax(&format!("print {expr}")).is_err()
+    crate::script::check_syntax(&format!("print {expr}"), &[]).is_err()
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn moving_does_what_it_says() {
         ("stay within 10 blocks of bot for 2 ticks", ""),
     ] {
         if line.ends_with("twice") {
-            assert!(crate::script::check_syntax(line).is_err());
+            assert!(crate::script::check_syntax(line, &[]).is_err());
             continue;
         }
         assert_eq!(play(line).join(", "), expected, "{line}");
@@ -382,7 +382,7 @@ fn every_way_to_write_it_is_understood() {
         "print vehicle",
         "print bot's vehicle",
     ] {
-        assert_eq!(crate::script::check_syntax(line).err(), None, "{line}");
+        assert_eq!(crate::script::check_syntax(line, &[]).err(), None, "{line}");
     }
     for cond in [
         "it is thundering",
@@ -407,6 +407,10 @@ fn every_way_to_write_it_is_understood() {
         "nearest player is not online",
     ] {
         let script = format!("if {cond}:\n\tprint 1");
-        assert_eq!(crate::script::check_syntax(&script).err(), None, "{cond}");
+        assert_eq!(
+            crate::script::check_syntax(&script, &[]).err(),
+            None,
+            "{cond}"
+        );
     }
 }
