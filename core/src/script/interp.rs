@@ -3,9 +3,10 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     future::Future,
     pin::Pin,
+    rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -16,7 +17,13 @@ use super::{
     ast::*,
     names,
     value::{Entity, Trade, Value},
+    vars::{LIST_LIMIT, List, TOO_LONG, Variables, Vars},
 };
+
+#[path = "data_run.rs"]
+mod data_run;
+
+use data_run::{Turn, after_if, after_turn, index_value, numbered};
 
 /// Why something in the game couldn't be done, in words for the script writer.
 pub type Did<T = ()> = Result<T, String>;
@@ -106,34 +113,35 @@ pub trait Body {
 const DEFAULT_RANGE: f64 = 64.0;
 const WALK_LIMIT: f64 = 120.0;
 const TEXT_LIMIT: usize = 100_000;
-const LIST_LIMIT: usize = 100_000;
+const TEXT_TOO_LONG: &str = "this text has become too long";
 const CALL_DEPTH: usize = 50;
 /// How many events may be handled at the same time.
 const BUSY_LIMIT: usize = 32;
 
 enum Flow {
     Next,
-    ExitLoop,
-    Continue,
+    /// A condition on its own line didn't hold.
+    EndSection,
+    /// Ends this many sections.
+    Leave(usize),
+    /// Goes on with the loop outside this many sections.
+    Continue(usize),
     Stop,
     StopScript,
     Return(Value),
 }
 
 type Later<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
-type List = Vec<(String, Value)>;
-
-#[derive(Default)]
-struct Vars {
-    single: HashMap<String, Value>,
-    lists: HashMap<String, List>,
-}
 
 /// One run of a trigger or function.
 struct Frame {
     vars: RefCell<Vars>,
     event: Option<GameEvent>,
-    loops: RefCell<Vec<(String, Value)>>,
+    loops: RefCell<Vec<Turn>>,
+    /// What was written after a command.
+    args: RefCell<Vec<Value>>,
+    /// What `input` stands for, innermost last.
+    inputs: RefCell<List>,
     /// The reason the last action failed, if it did.
     failure: RefCell<Option<String>>,
     line: Cell<usize>,
@@ -146,6 +154,8 @@ impl Frame {
             vars: Default::default(),
             event,
             loops: Default::default(),
+            args: Default::default(),
+            inputs: Default::default(),
             failure: Default::default(),
             line: Cell::new(0),
             depth,
@@ -156,7 +166,9 @@ impl Frame {
 struct Run<'p, B> {
     program: &'p Program,
     body: &'p B,
-    globals: RefCell<Vars>,
+    globals: Arc<Variables>,
+    /// Those for names with a `%...%` in them.
+    defaults: RefCell<Vec<(&'p DefaultName, Value)>>,
     steps: Cell<u32>,
     /// The last failure written to the log, to not repeat it in a loop.
     logged: RefCell<(usize, String)>,
@@ -164,14 +176,16 @@ struct Run<'p, B> {
 
 /// Runs a script to its end. One that reacts to events ends only when a line
 /// says so or the bot leaves.
-pub async fn run<B: Body>(program: &Program, body: &B) {
+pub async fn run<B: Body>(program: &Program, body: &B, variables: &Arc<Variables>) {
     let run = &Run {
         program,
         body,
-        globals: Default::default(),
+        globals: variables.clone(),
+        defaults: Default::default(),
         steps: Cell::new(0),
         logged: Default::default(),
     };
+    run.set_defaults().await;
     let mut running: FuturesUnordered<Later<bool>> = FuturesUnordered::new();
     let mut waits_for_events = false;
     for trigger in &program.triggers {
@@ -198,7 +212,7 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
             event = body.next_event(), if waits_for_events => {
                 let Some(event) = event else { return };
                 for trigger in &program.triggers {
-                    if matches(trigger.event, &event) && running.len() < BUSY_LIMIT {
+                    if run.wants(trigger.event, &event) && running.len() < BUSY_LIMIT {
                         running.push(Box::pin(run.trigger(trigger, Some(event.clone()))));
                     }
                 }
@@ -271,6 +285,15 @@ impl<'p, B: Body> Run<'p, B> {
     /// Returns true if the whole script should stop.
     async fn trigger(&self, trigger: &'p Trigger, event: Option<GameEvent>) -> bool {
         let frame = Frame::new(event, 0);
+        if let Event::Command(command) = trigger.event {
+            let line = match &frame.event {
+                Some(GameEvent::Chat { message, .. }) => message,
+                _ => return false,
+            };
+            if !self.prepare_command(command, line, &frame).await {
+                return false;
+            }
+        }
         matches!(self.lines(&trigger.body, &frame).await, Flow::StopScript)
     }
 
@@ -317,20 +340,18 @@ impl<'p, B: Body> Run<'p, B> {
             S::If(branches, otherwise) => {
                 for (condition, body) in branches {
                     if self.cond(condition, frame).await? {
-                        return Ok(self.lines(body, frame).await);
+                        return Ok(after_if(self.lines(body, frame).await));
                     }
                 }
-                return Ok(self.lines(otherwise, frame).await);
+                return Ok(after_if(self.lines(otherwise, frame).await));
             }
             S::While(condition, body) => {
-                let mut index = 0u64;
+                let mut index = 0;
                 while self.cond(condition, frame).await? {
                     index += 1;
-                    let value = Value::Number(index as f64);
-                    match self.turn(body, frame, index.to_string(), value).await {
-                        Flow::ExitLoop => break,
-                        Flow::Next | Flow::Continue => {}
-                        flow => return Ok(flow),
+                    let flow = self.turn(body, frame, Turn::count(index)).await;
+                    if let Some(flow) = after_turn(flow) {
+                        return Ok(flow);
                     }
                     self.breathe().await;
                 }
@@ -338,25 +359,23 @@ impl<'p, B: Body> Run<'p, B> {
             }
             S::LoopTimes(times, body) => {
                 let times = self.number(times, frame).await?;
-                let mut index = 0u64;
+                let mut index = 0;
                 while (index as f64) < times.floor() {
                     index += 1;
-                    let value = Value::Number(index as f64);
-                    match self.turn(body, frame, index.to_string(), value).await {
-                        Flow::ExitLoop => break,
-                        Flow::Next | Flow::Continue => {}
-                        flow => return Ok(flow),
+                    let flow = self.turn(body, frame, Turn::count(index)).await;
+                    if let Some(flow) = after_turn(flow) {
+                        return Ok(flow);
                     }
                     self.breathe().await;
                 }
                 return Ok(Flow::Next);
             }
             S::LoopList(list, body) => {
-                for (index, value) in self.entries(list, frame).await? {
-                    match self.turn(body, frame, index, value).await {
-                        Flow::ExitLoop => break,
-                        Flow::Next | Flow::Continue => {}
-                        flow => return Ok(flow),
+                let list = Rc::new(self.entries(list, frame).await?);
+                for at in 0..list.len() {
+                    let flow = self.turn(body, frame, Turn::of(&list, at)).await;
+                    if let Some(flow) = after_turn(flow) {
+                        return Ok(flow);
                     }
                     self.breathe().await;
                 }
@@ -366,11 +385,11 @@ impl<'p, B: Body> Run<'p, B> {
                 return Ok(if self.cond(condition, frame).await? {
                     Flow::Next
                 } else {
-                    Flow::Stop
+                    Flow::EndSection
                 });
             }
-            S::ExitLoop => return Ok(Flow::ExitLoop),
-            S::Continue => return Ok(Flow::Continue),
+            S::Leave(sections) => return Ok(Flow::Leave(*sections)),
+            S::Continue(sections) => return Ok(Flow::Continue(*sections)),
             S::Stop => return Ok(Flow::Stop),
             S::StopScript => return Ok(Flow::StopScript),
             S::Return(value) => {
@@ -381,7 +400,7 @@ impl<'p, B: Body> Run<'p, B> {
                 return Ok(Flow::Return(value));
             }
             S::Set(var, value) => {
-                let entries = self.entries(value, frame).await?;
+                let entries = self.entries_to_set(value, frame).await?;
                 self.set(var, entries, frame).await?;
                 return Ok(Flow::Next);
             }
@@ -395,10 +414,7 @@ impl<'p, B: Body> Run<'p, B> {
                 self.remove(var, &value, frame).await?;
                 return Ok(Flow::Next);
             }
-            S::Delete(var) => {
-                self.set(var, vec![], frame).await?;
-                return Ok(Flow::Next);
-            }
+            S::Data(statement) => return self.data_statement(statement, frame).await,
             S::Print(value) => {
                 let text = self.eval(value, frame).await?.to_string();
                 self.body.log(text);
@@ -421,8 +437,8 @@ impl<'p, B: Body> Run<'p, B> {
     }
 
     /// Once around a loop.
-    async fn turn(&self, body: &[Line], frame: &Frame, index: String, value: Value) -> Flow {
-        frame.loops.borrow_mut().push((index, value));
+    async fn turn(&self, body: &[Line], frame: &Frame, turn: Turn) -> Flow {
+        frame.loops.borrow_mut().push(turn);
         let flow = self.lines(body, frame).await;
         frame.loops.borrow_mut().pop();
         flow
@@ -671,160 +687,160 @@ impl<'p, B: Body> Run<'p, B> {
                     }
                 }
                 if text.len() > TEXT_LIMIT {
-                    return Err("this text has become too long".into());
+                    return Err(TEXT_TOO_LONG.into());
                 }
             }
             Ok(text)
         })
     }
 
-    async fn var_name(&self, var: &VarRef, frame: &Frame) -> Did<Vec<String>> {
-        let mut name = Vec::with_capacity(var.parts.len());
-        for part in &var.parts {
-            name.push(self.text(part, frame).await?.to_lowercase());
-        }
-        Ok(name)
+    /// The name of a variable, or of a list without its `::*`.
+    async fn var_name(&self, var: &VarRef, frame: &Frame) -> Did<String> {
+        Ok(self.text(&var.name, frame).await?.to_lowercase())
     }
 
-    fn vars<'a>(&'a self, var: &VarRef, frame: &'a Frame) -> &'a RefCell<Vars> {
+    fn read_vars<R>(&self, var: &VarRef, frame: &Frame, read: impl FnOnce(&Vars) -> R) -> R {
         if var.local {
-            &frame.vars
+            read(&frame.vars.borrow())
         } else {
-            &self.globals
+            self.globals.read(read)
+        }
+    }
+
+    /// Everything in `change` happens at once, also for other bots.
+    fn change_vars<R>(
+        &self,
+        var: &VarRef,
+        name: &str,
+        frame: &Frame,
+        change: impl FnOnce(&mut Vars) -> R,
+    ) -> R {
+        if var.local {
+            change(&mut frame.vars.borrow_mut())
+        } else {
+            self.globals.change(name, change)
+        }
+    }
+
+    /// What a variable that isn't set stands for.
+    fn unset(&self, var: &VarRef, name: &str) -> Value {
+        if !var.local && var.name.iter().any(|p| matches!(p, Part::Expr(_))) {
+            self.default(name)
+        } else {
+            Value::None
+        }
+    }
+
+    /// Mobs and players are known by a number that only means something on
+    /// their server, and all bots share variables.
+    fn still_there(&self, value: Value) -> Value {
+        let Value::Entity(old) = &value else {
+            return value;
+        };
+        match self.body.refresh(old.id) {
+            Some(now) if now.kind != old.kind || now.name != old.name => match &old.name {
+                Some(name) if old.kind == "player" => Value::Text(name.clone()),
+                _ => Value::None,
+            },
+            _ => value,
         }
     }
 
     async fn get(&self, var: &VarRef, frame: &Frame) -> Did<Value> {
-        let mut name = self.var_name(var, frame).await?;
-        let vars = self.vars(var, frame).borrow();
+        let name = self.var_name(var, frame).await?;
         if var.list {
-            let list = vars.lists.get(&name.join("::"));
-            return Ok(Value::List(
-                list.map(|l| l.iter().map(|(_, v)| v.clone()).collect())
-                    .unwrap_or_default(),
-            ));
+            let list = self.list_entries(var, &name, frame).into_iter();
+            return Ok(Value::List(list.map(|(_, v)| v).collect()));
         }
-        let last = name.pop().expect("names have at least one part");
-        Ok(if name.is_empty() {
-            vars.single.get(&last).cloned()
-        } else {
-            vars.lists
-                .get(&name.join("::"))
-                .and_then(|l| l.iter().find(|(k, _)| *k == last))
-                .map(|(_, v)| v.clone())
+        let value = self.read_vars(var, frame, |vars| vars.get(&name).cloned());
+        Ok(match value {
+            None => self.unset(var, &name),
+            Some(value) if var.local => value,
+            Some(value) => self.still_there(value),
+        })
+    }
+
+    fn list_entries(&self, var: &VarRef, name: &str, frame: &Frame) -> List {
+        let mut list = self.read_vars(var, frame, |vars| vars.list(name));
+        if !var.local {
+            for (_, value) in &mut list {
+                if matches!(value, Value::Entity(_)) {
+                    *value = self.still_there(value.clone());
+                }
+            }
+            list.retain(|(_, v)| v.is_set());
         }
-        .unwrap_or(Value::None))
+        list
     }
 
     async fn set(&self, var: &VarRef, entries: List, frame: &Frame) -> Did {
-        let mut name = self.var_name(var, frame).await?;
-        let mut vars = self.vars(var, frame).borrow_mut();
+        let name = self.var_name(var, frame).await?;
         if var.list {
             if entries.len() > LIST_LIMIT {
-                return Err("this list has become too long".into());
+                return Err(TOO_LONG.into());
             }
-            let name = name.join("::");
-            if entries.is_empty() {
-                vars.lists.remove(&name);
-            } else {
-                vars.lists.insert(name, entries);
-            }
-            return Ok(());
+            return self.change_vars(var, &name, frame, |vars| vars.set_list(&name, entries));
         }
         let value = match entries.len() {
             0 => Value::None,
             1 => entries.into_iter().next().expect("counted").1,
             _ => return Err("this holds one value. Use a list, such as {names::*}".into()),
         };
-        let last = name.pop().expect("names have at least one part");
-        if name.is_empty() {
-            if value.is_set() {
-                vars.single.insert(last, value);
-            } else {
-                vars.single.remove(&last);
-            }
-            return Ok(());
-        }
-        let list = vars.lists.entry(name.join("::")).or_default();
-        let at = list.iter().position(|(k, _)| *k == last);
-        match (at, value.is_set()) {
-            (Some(i), true) => list[i].1 = value,
-            (Some(i), false) => {
-                list.remove(i);
-            }
-            (None, true) if list.len() >= LIST_LIMIT => {
-                return Err("this list has become too long".into());
-            }
-            (None, true) => list.push((last, value)),
-            (None, false) => {}
-        }
-        Ok(())
+        self.change_vars(var, &name, frame, |vars| vars.set(&name, value))
     }
 
     async fn add(&self, var: &VarRef, value: Value, frame: &Frame) -> Did {
-        if var.list {
-            let name = self.var_name(var, frame).await?.join("::");
-            let mut vars = self.vars(var, frame).borrow_mut();
-            let list = vars.lists.entry(name).or_default();
-            let mut next = list
-                .iter()
-                .filter_map(|(k, _)| k.parse::<u64>().ok())
-                .max()
-                .unwrap_or(0);
-            for value in value.into_list() {
-                if list.len() >= LIST_LIMIT {
-                    return Err("this list has become too long".into());
-                }
-                next += 1;
-                list.push((next.to_string(), value));
+        let name = self.var_name(var, frame).await?;
+        let unset = self.unset(var, &name);
+        self.change_vars(var, &name, frame, |vars| {
+            if var.list {
+                return (value.into_list().into_iter()).try_for_each(|v| vars.push(&name, v));
             }
-            return Ok(());
-        }
-        let old = self.get(var, frame).await?;
-        let new = if old.is_set() {
-            math(&old, '+', &value)?
-        } else {
-            value
-        };
-        self.set(var, vec![("1".into(), new)], frame).await
+            let mut sum = vars.get(&name).cloned().unwrap_or(unset);
+            for value in value.into_list() {
+                sum = if sum.is_set() {
+                    math(&sum, '+', &value)?
+                } else {
+                    value
+                };
+            }
+            vars.set(&name, sum)
+        })
     }
 
     async fn remove(&self, var: &VarRef, value: &Value, frame: &Frame) -> Did {
         if var.list {
-            let name = self.var_name(var, frame).await?.join("::");
-            let mut vars = self.vars(var, frame).borrow_mut();
-            if let Some(list) = vars.lists.get_mut(&name) {
-                for value in value.clone().into_list() {
-                    if let Some(i) = list.iter().position(|(_, v)| v.same(&value)) {
-                        list.remove(i);
-                    }
-                }
-            }
-            return Ok(());
+            return self.take_out(var, value, false, frame).await;
         }
-        let old = match self.get(var, frame).await? {
-            Value::None => Value::Number(0.0),
-            old => old,
-        };
-        let new = math(&old, '-', value)?;
-        self.set(var, vec![("1".into(), new)], frame).await
+        let name = self.var_name(var, frame).await?;
+        let unset = self.unset(var, &name);
+        self.change_vars(var, &name, frame, |vars| {
+            let mut sum = match vars.get(&name).cloned().unwrap_or(unset) {
+                Value::None => Value::Number(0.0),
+                old => old,
+            };
+            for value in value.clone().into_list() {
+                sum = math(&sum, '-', &value)?;
+            }
+            vars.set(&name, sum)
+        })
     }
 
     /// The values of a list with their indexes.
     async fn entries(&self, expr: &Expr, frame: &Frame) -> Did<List> {
-        if let Expr::Var(var) = expr
-            && var.list
-        {
-            let name = self.var_name(var, frame).await?.join("::");
-            let vars = self.vars(var, frame).borrow();
-            return Ok(vars.lists.get(&name).cloned().unwrap_or_default());
+        match expr {
+            Expr::Var(var) if var.list => {
+                let name = self.var_name(var, frame).await?;
+                return Ok(self.list_entries(var, &name, frame));
+            }
+            Expr::Data(data) => {
+                if let Some(entries) = self.data_entries(data, frame).await? {
+                    return Ok(entries);
+                }
+            }
+            _ => {}
         }
-        let values = self.eval(expr, frame).await?.into_list();
-        Ok(values
-            .into_iter()
-            .enumerate()
-            .map(|(i, v)| ((i + 1).to_string(), v))
-            .collect())
+        Ok(numbered(self.eval(expr, frame).await?.into_list()))
     }
 
     fn eval<'a>(&'a self, expr: &'a Expr, frame: &'a Frame) -> Later<'a, Did<Value>> {
@@ -858,6 +874,9 @@ impl<'p, B: Body> Run<'p, B> {
                 let mut list = Vec::new();
                 for item in items {
                     list.extend(self.eval(item, frame).await?.into_list());
+                    if list.len() > LIST_LIMIT {
+                        return Err(TOO_LONG.into());
+                    }
                 }
                 Value::List(list)
             }
@@ -878,14 +897,14 @@ impl<'p, B: Body> Run<'p, B> {
                 _ => Value::None,
             },
             Expr::LoopValue(depth) => {
-                maybe(frame.loops.borrow().get(*depth).map(|(_, v)| v.clone()))
+                maybe(frame.loops.borrow().get(*depth).map(|l| l.value.clone()))
             }
             Expr::LoopIndex(depth) => maybe(
                 frame
                     .loops
                     .borrow()
                     .get(*depth)
-                    .map(|(i, _)| i.parse().map_or(Value::Text(i.clone()), Value::Number)),
+                    .map(|l| index_value(&l.index)),
             ),
             Expr::Nearest(what, range) => {
                 let found = self.find(what, range, 1, frame).await?;
@@ -959,62 +978,12 @@ impl<'p, B: Body> Run<'p, B> {
                 self.prop(*prop, of)
             }
             Expr::Call(name, args) => {
-                let mut values = Vec::with_capacity(args.len());
-                for arg in args {
-                    values.push(self.eval(arg, frame).await?);
-                }
-                self.call(name, values, frame).await?
+                let function = self.program.functions.iter().find(|f| f.name == *name);
+                let function = function.expect("the parser checked this");
+                self.call_function(function, args, frame).await?
             }
+            Expr::Data(data) => self.data_expr(data, frame).await?,
         })
-    }
-
-    async fn call(&self, name: &str, args: Vec<Value>, frame: &Frame) -> Did<Value> {
-        // Functions written in the script win over the built-in ones.
-        if let Some(function) = self.program.functions.iter().find(|f| f.name == name) {
-            if frame.depth >= CALL_DEPTH {
-                return Err(format!("{name} calls itself too many times"));
-            }
-            let inner = Frame::new(None, frame.depth + 1);
-            {
-                let mut vars = inner.vars.borrow_mut();
-                for (param, value) in function.params.iter().zip(args) {
-                    match value {
-                        Value::List(list) => {
-                            let list = list
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, v)| ((i + 1).to_string(), v))
-                                .collect();
-                            vars.lists.insert(param.clone(), list);
-                        }
-                        value => {
-                            vars.single.insert(param.clone(), value);
-                        }
-                    }
-                }
-            }
-            return Ok(match self.lines(&function.body, &inner).await {
-                Flow::Return(value) => value,
-                _ => Value::None,
-            });
-        }
-        let mut numbers = Vec::with_capacity(args.len());
-        for arg in &args {
-            numbers.push(arg.number().ok_or_else(|| missing(arg, "a number"))?);
-        }
-        Ok(Value::Number(match (name, numbers.as_slice()) {
-            ("round", [n]) => n.round(),
-            ("floor", [n]) => n.floor(),
-            ("ceil", [n]) => n.ceil(),
-            ("abs", [n]) => n.abs(),
-            ("sqrt", [n]) if *n >= 0.0 => n.sqrt(),
-            ("sqrt", [_]) => return Err("negative numbers have no square root".into()),
-            ("min", [a, b]) => a.min(*b),
-            ("max", [a, b]) => a.max(*b),
-            ("mod", [_, 0.0]) => return Err("can't divide by 0".into()),
-            ("mod", [a, b]) => a.rem_euclid(*b),
-            _ => unreachable!("the parser checked this"),
-        }))
     }
 
     async fn find(
@@ -1192,15 +1161,19 @@ impl<'p, B: Body> Run<'p, B> {
                         })
                 }
                 Cond::Compare(left, compare, choices) => {
-                    let left = self.eval(left, frame).await?;
+                    let left = self.choices(left, frame).await?;
                     for choice in choices {
-                        let right = self.eval(choice, frame).await?;
-                        if compared(&left, *compare, &right) {
-                            return Ok(true);
+                        let right = self.choices(choice, frame).await?;
+                        for left in &left {
+                            self.breathe().await;
+                            if right.iter().any(|r| compared(left, *compare, r)) {
+                                return Ok(true);
+                            }
                         }
                     }
                     false
                 }
+                Cond::Data(condition) => self.data_cond(condition, frame).await?,
             })
         })
     }
@@ -1216,7 +1189,14 @@ fn compared(left: &Value, compare: Compare, right: &Value) -> bool {
         };
     }
     // Comparing with something that isn't there is never true.
-    let (Some(a), Some(b)) = (left.number(), right.number()) else {
+    let number = |value: &Value| match (left, right) {
+        (Value::Date(_), Value::Date(_)) => match value {
+            Value::Date(ms) => Some(*ms as f64),
+            _ => None,
+        },
+        _ => value.number(),
+    };
+    let (Some(a), Some(b)) = (number(left), number(right)) else {
         return false;
     };
     match compare {
@@ -1232,9 +1212,12 @@ fn math(a: &Value, op: char, b: &Value) -> Did<Value> {
     if op == '+' && (matches!(a, Value::Text(_)) || matches!(b, Value::Text(_))) {
         let text = format!("{a}{b}");
         if text.len() > TEXT_LIMIT {
-            return Err("this text has become too long".into());
+            return Err(TEXT_TOO_LONG.into());
         }
         return Ok(Value::Text(text));
+    }
+    if let Some(result) = data_run::date_math(a, op, b) {
+        return Ok(result);
     }
     let x = a.number().ok_or_else(|| missing(a, "a number"))?;
     let y = b.number().ok_or_else(|| missing(b, "a number"))?;

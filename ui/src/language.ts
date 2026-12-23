@@ -4,7 +4,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
+  /^(?:on|every|function|command|trigger|usage|aliases|variables|return|options|if|then|else|otherwise|do while|while|for each|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|replace|sort|from)\b/i;
 const ACTIONS =
   /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell)\b/i;
 
@@ -93,6 +93,20 @@ const LINES: [string, string][] = [
   ["if it failed:", "When the last action didn't work"],
   ["exit loop", "Leave a loop early"],
   ["stop script", "End the whole script"],
+  ["command /name <text>:", "When a player writes !name"],
+  ["variables:", "What variables are until they are set"],
+  ["if any:", "When one of the lines below is true"],
+  ["if all:", "When all lines below are true"],
+  ["then:", "After if any or if all"],
+  ["else if bot has bread:", "Otherwise, when something is true"],
+  ["do while bot has room:", "At least once"],
+  ["for each {_thing} in {list::*}:", "Once for each thing in a list"],
+  ["loop integers from 1 to 5:", "Count"],
+  ["exit 2 loops", "Leave loops inside each other"],
+  ["set {_list::*} to ", "Remember several things"],
+  ["remove all 1 from {_list::*}", "Take things out of a list"],
+  ["sort {_list::*}", "Put a list in order"],
+  ['replace all "a" in {_text} with "b"', "Change a text"],
 ];
 
 const VALUES: [string, string][] = [
@@ -116,6 +130,21 @@ const VALUES: [string, string][] = [
   ["event-world", "The world the bot is in"],
   ["loop-value", "The current thing in a loop"],
   ["trades of nearest villager", "What a villager offers"],
+  ["arg-1", "The first argument, inside a command"],
+  ["argument 1 of ", "A word of a text"],
+  ["words of ", "A text split at spaces"],
+  ["split {_text} at \",\"", "A text as a list"],
+  ["join {_list::*} with \", \"", "A list as one text"],
+  ["parsed as integer", "Read a number out of a text"],
+  ["first element of ", "From a list"],
+  ["last element of ", "From a list"],
+  ["indices of ", "The names in a list"],
+  ["sorted ", "A list in order"],
+  ["shuffled ", "A list in random order"],
+  ["first 3 characters of ", "Part of a text"],
+  ["now", "The date and time"],
+  ["time since ", "How long ago a date was"],
+  ["otherwise ", "If the value before isn't set"],
 ];
 
 export function complete(context: CompletionContext): CompletionResult | null {

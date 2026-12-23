@@ -4,15 +4,24 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
+    args,
     ast::*,
     lexer::{Token, split_percent, tokens},
-    names,
+    names, time,
     value::Value,
 };
+
+#[path = "data_parse.rs"]
+mod data_parse;
 
 type Parsed<T> = Result<T, String>;
 
 const TOO_DEEP: usize = 40;
+/// Attempts to make sense of the parts of one line. Without a limit, some lines
+/// would take forever.
+const TOO_MANY_STEPS: usize = 20_000;
+/// Words and signs in one line.
+const TOO_LONG: usize = 2000;
 
 pub fn parse(source: &str) -> Result<Program, String> {
     let lines = read_lines(source)?;
@@ -21,27 +30,21 @@ pub fn parse(source: &str) -> Result<Program, String> {
     let mut program = Program::default();
     // Functions can be used above where they are written.
     for block in &blocks {
-        if block.starts_with("function") {
-            let (name, params) = signature(&block.tokens).map_err(|e| block.error(e))?;
-            if parser
-                .functions
-                .insert(name.clone(), params.len())
-                .is_some()
-            {
-                return Err(block.error(format!("there are two functions called {name}")));
-            }
+        if data_parse::is_function(block) {
+            parser.announce(block)?;
         }
     }
     let mut start = Vec::new();
     for block in &blocks {
-        if block.starts_with("function") {
-            let (name, params) = signature(&block.tokens).map_err(|e| block.error(e))?;
-            block.need_body()?;
-            parser.event = None;
-            parser.in_function = true;
-            let body = parser.body(&block.children)?;
-            parser.in_function = false;
-            program.functions.push(Function { name, params, body });
+        if data_parse::is_function(block) {
+            program.functions.push(parser.function(block)?);
+        } else if block.starts_with("variables") && block.opens && block.tokens.len() == 1 {
+            program.defaults.extend(parser.defaults(block)?);
+        } else if block.starts_with("command") {
+            let (command, body) = parser.command(block)?;
+            let event = Event::Command(program.commands.len());
+            program.commands.push(command);
+            program.triggers.push(Trigger { event, body });
         } else if let Some(event) = event(&block.tokens).map_err(|e| block.error(e))? {
             block.need_body()?;
             parser.event = Some(event);
@@ -197,7 +200,13 @@ fn nest(lines: &[RawLine], mut at: usize, depth: usize) -> Parsed<(Vec<Block>, u
             }
             continue;
         }
-        let mut tokens = tokens(&line.text).map_err(|e| format!("Line {}: {e}", line.number))?;
+        let mut tokens = match data_parse::raw_tokens(&line.text, depth) {
+            Some(tokens) => tokens,
+            None => tokens(&line.text).map_err(|e| format!("Line {}: {e}", line.number))?,
+        };
+        if tokens.len() > TOO_LONG {
+            return Err(format!("Line {}: this line is too long", line.number));
+        }
         let opens = tokens.last() == Some(&Token::Sign(":"));
         if opens {
             tokens.pop();
@@ -247,32 +256,6 @@ fn event(tokens: &[Token]) -> Parsed<Option<Event>> {
         }
     }
     Err("there is no such event. Try start, chat, death, damage, join or quit".into())
-}
-
-/// `function name(a: text, b)`. The types are allowed but not needed.
-fn signature(tokens: &[Token]) -> Parsed<(String, Vec<String>)> {
-    let mut line = Phrase::new(tokens);
-    line.word("function");
-    let how = "write functions like function name(first, second):";
-    let name = line.any_word().ok_or(how)?.to_lowercase();
-    if !line.sign("(") {
-        return Err(how.into());
-    }
-    let mut params = Vec::new();
-    while !line.sign(")") {
-        params.push(line.any_word().ok_or(how)?.to_lowercase());
-        if line.sign(":") {
-            line.any_word().ok_or(how)?;
-        }
-        if !line.sign(",") && line.peek() != Some(&Token::Sign(")")) {
-            return Err(how.into());
-        }
-    }
-    // Skript puts the return type here.
-    while line.sign(":") {}
-    line.any_word();
-    line.end()?;
-    Ok((name, params))
 }
 
 /// A line being read from left to right.
@@ -371,16 +354,12 @@ impl<'a> Phrase<'a> {
     }
 
     fn unit(&mut self) -> Option<f64> {
-        const UNITS: &[(&[&str], f64)] = &[
-            (&["tick", "ticks"], 0.05),
-            (&["second", "seconds"], 1.0),
-            (&["minute", "minutes"], 60.0),
-            (&["hour", "hours"], 3600.0),
-        ];
-        UNITS
-            .iter()
-            .find(|(words, _)| self.one_of(words))
-            .map(|(_, seconds)| *seconds)
+        let Some(Token::Word(word)) = self.peek() else {
+            return None;
+        };
+        let seconds = time::unit(word)?;
+        self.at += 1;
+        Some(seconds)
     }
 
     fn fixed_span(&mut self) -> Parsed<f64> {
@@ -416,21 +395,44 @@ fn any_name(name: &str) -> bool {
 /// What can be used at this point in the script.
 #[derive(Default)]
 struct Scope {
-    functions: HashMap<String, usize>,
+    functions: HashMap<String, data_parse::Takes>,
     event: Option<Event>,
     in_function: bool,
     /// What each loop we are inside goes over, such as "block".
     loops: Vec<HashSet<String>>,
     /// How many brackets and the like we are inside.
     depth: usize,
+    /// The sections we are inside; true for loops.
+    sections: Vec<bool>,
+    /// The types of the arguments, inside a command.
+    command: Option<Vec<args::Type>>,
+    /// How many brackets with an `input` we are inside.
+    inputs: usize,
+    /// Between the `if` and `else` of a value.
+    in_choice: bool,
+    /// Before an `and` that isn't part of a length of time.
+    in_range: bool,
+    /// Attempts for this line so far.
+    steps: usize,
 }
 
 impl Scope {
     fn body<'b>(&mut self, blocks: impl IntoIterator<Item = &'b Block>) -> Parsed<Vec<Line>> {
         let mut lines = Vec::new();
+        let mut needs_then: Option<&Block> = None;
+        let then = |block: &Block| Err(block.error("this needs a then: below it"));
         for block in blocks {
+            let is_then = block.starts_with("then");
+            if let Some(before) = needs_then.take()
+                && !is_then
+            {
+                return then(before);
+            }
+            if data_parse::several(block).is_some() {
+                needs_then = Some(block);
+            }
             // An `else` was already used up by its `if`, or has none.
-            if block.starts_with("else") {
+            if is_then || block.starts_with("else") {
                 self.else_branch(block, &mut lines)?;
                 continue;
             }
@@ -440,48 +442,19 @@ impl Scope {
                 kind,
             });
         }
-        Ok(lines)
-    }
-
-    fn else_branch(&mut self, block: &Block, lines: &mut [Line]) -> Parsed<()> {
-        block.need_body()?;
-        let mut line = Phrase::new(&block.tokens);
-        line.word("else");
-        let condition = if line.word("if") {
-            let condition = self.cond(&mut line).map_err(|e| block.error(e))?;
-            Some(condition)
-        } else {
-            None
-        };
-        line.end().map_err(|e| block.error(e))?;
-        let body = self.body(&block.children)?;
-        let Some(Line {
-            kind: Statement::If(branches, otherwise),
-            ..
-        }) = lines.last_mut()
-        else {
-            return Err(block.error("this else doesn't follow an if"));
-        };
-        if !otherwise.is_empty() {
-            return Err(block.error("nothing can follow the else of an if"));
+        match needs_then {
+            Some(block) => then(block),
+            None => Ok(lines),
         }
-        match condition {
-            Some(condition) => branches.push((condition, body)),
-            None => *otherwise = body,
-        }
-        Ok(())
     }
 
     fn block(&mut self, block: &Block) -> Parsed<Statement> {
+        self.steps = 0;
         let mut line = Phrase::new(&block.tokens);
         let line = &mut line;
         let error = |e: String| block.error(e);
-        if line.word("if") {
-            let condition = self.cond(line).map_err(error)?;
-            line.end().map_err(error)?;
-            block.need_body()?;
-            let body = self.body(&block.children)?;
-            return Ok(Statement::If(vec![(condition, body)], vec![]));
+        if let Some(statement) = self.data_block(block, line)? {
+            return Ok(statement);
         }
         if line.word("while") {
             let condition = self.cond(line).map_err(error)?;
@@ -505,6 +478,9 @@ impl Scope {
             return Ok(Statement::LoopList(list, body));
         }
         if block.opens {
+            if let Some(statement) = self.implicit_if(block, line)? {
+                return Ok(statement);
+            }
             return Err(
                 block.error("only events, functions, if, else, loop and while can end in :")
             );
@@ -512,17 +488,11 @@ impl Scope {
         self.statement(line).map_err(error)
     }
 
-    fn in_loop(&mut self, labels: HashSet<String>, children: &[Block]) -> Parsed<Vec<Line>> {
-        self.loops.push(labels);
-        let body = self.body(children);
-        self.loops.pop();
-        body
-    }
-
     fn statement(&mut self, line: &mut Phrase) -> Parsed<Statement> {
         let start = line.at;
         match self.effect(line) {
             Ok(Some(statement)) => {
+                let statement = self.only_if(statement, line)?;
                 line.end()?;
                 return Ok(statement);
             }
@@ -550,6 +520,9 @@ impl Scope {
         {
             return Ok(Some(S::Call(self.expr(line)?)));
         }
+        if let Some(statement) = self.data_effect(line)? {
+            return Ok(Some(statement));
+        }
         let Some(verb) = line.any_word() else {
             return Ok(None);
         };
@@ -570,7 +543,6 @@ impl Scope {
                 line.expect(&["from"])?;
                 S::Remove(value, self.var(line)?)
             }
-            "delete" | "clear" => S::Delete(self.var(line)?),
             "say" | "chat" | "send" | "message" | "whisper" | "tell" | "broadcast" => {
                 let text = self.expr(line)?;
                 if line.word("to") {
@@ -613,9 +585,6 @@ impl Scope {
             "stop" => {
                 if line.one_of(&["moving", "walking", "following", "digging", "mining"]) {
                     S::StopMoving
-                } else if line.one_of(&["loop", "the loop"]) {
-                    self.need_loop()?;
-                    S::ExitLoop
                 } else if line.one_of(&["script", "the script", "this script"]) {
                     S::StopScript
                 } else {
@@ -624,18 +593,8 @@ impl Scope {
                 }
             }
             "exit" => {
-                if line.one_of(&["loop", "the loop"]) {
-                    self.need_loop()?;
-                    S::ExitLoop
-                } else {
-                    line.one_of(&["trigger", "the trigger"]);
-                    S::Stop
-                }
-            }
-            "continue" => {
-                self.need_loop()?;
-                line.one_of(&["loop", "the loop"]);
-                S::Continue
+                line.one_of(&["trigger", "the trigger"]);
+                S::Stop
             }
             "return" => {
                 if !self.in_function {
@@ -799,7 +758,12 @@ impl Scope {
         }
         line.word("up");
         line.word("to");
-        Ok(Amount::Some(self.expr(line)?))
+        let what = self.expr(line)?;
+        // 5 of {_item}
+        if line.word("of") {
+            return Ok(Amount::Some(data_parse::items_of(what, self.expr(line)?)));
+        }
+        Ok(Amount::Some(what))
     }
 
     fn blocks(&mut self, line: &mut Phrase) -> Parsed<Expr> {
@@ -822,19 +786,25 @@ impl Scope {
             Some(rest) => (true, rest),
             None => (false, name),
         };
-        let mut pieces: Vec<&str> = name.split("::").map(str::trim).collect();
-        let list = pieces.len() > 1 && pieces.last() == Some(&"*");
-        if list {
-            pieces.pop();
-        }
-        if pieces.iter().any(|p| p.is_empty()) {
+        let (name, list) = match name.strip_suffix("::*") {
+            Some(name) => (name.trim(), true),
+            None => (name.trim(), false),
+        };
+        // Only what is outside of percent signs.
+        let fixed = split_percent(name);
+        let fixed: Vec<&str> = fixed.into_iter().step_by(2).collect();
+        if name.is_empty()
+            || name.starts_with("::")
+            || name.ends_with("::")
+            || fixed.iter().any(|p| p.contains("::::"))
+        {
             return Err(format!("{{{name}}} is missing part of its name"));
         }
-        let parts = pieces
-            .into_iter()
-            .map(|p| self.text(p))
-            .collect::<Parsed<_>>()?;
-        Ok(VarRef { local, parts, list })
+        if fixed.iter().any(|p| p.contains('*')) {
+            return Err("a * only works at the end of a name, as in {names::*}".into());
+        }
+        let name = self.text(name)?;
+        Ok(VarRef { local, name, list })
     }
 
     /// Splits a text at its `%...%`.
@@ -902,7 +872,8 @@ impl Scope {
     }
 
     fn expr(&mut self, line: &mut Phrase) -> Parsed<Expr> {
-        self.sum(line)
+        let value = self.sum(line)?;
+        self.data_tail(value, line)
     }
 
     fn sum(&mut self, line: &mut Phrase) -> Parsed<Expr> {
@@ -968,13 +939,18 @@ impl Scope {
     fn owned(&mut self, line: &mut Phrase) -> Parsed<Expr> {
         let mut value = self.primary(line)?;
         loop {
+            let (next, more) = self.data_suffix(value, line)?;
+            value = next;
+            if more {
+                continue;
+            }
             if line.sign("'s") {
                 let prop =
                     prop(line).ok_or_else(|| format!("didn't understand {}", line.rest()))?;
                 value = Expr::Prop(prop, Box::new(value));
-            } else if matches!(value, Expr::Const(Value::Number(_)) | Expr::Var(_)) {
+            } else if data_parse::is_count(&value) {
                 if let Some(unit) = line.unit() {
-                    value = Expr::Span(Box::new(value), unit);
+                    value = self.more_time(value, unit, line);
                 } else if let Some(name) = line.name(names::is_item) {
                     value = Expr::Items(Box::new(value), name);
                 } else {
@@ -990,6 +966,9 @@ impl Scope {
         let Some(token) = line.peek() else {
             return Err("this line ends too soon".into());
         };
+        if let Some(value) = self.data_primary(line)? {
+            return Ok(value);
+        }
         match token {
             Token::Number(n) => {
                 line.at += 1;
@@ -1014,8 +993,14 @@ impl Scope {
             Token::Sign(_) => return Err(format!("didn't expect {}", line.rest())),
             Token::Word(word) => {
                 if line.tokens.get(line.at + 1) == Some(&Token::Sign("(")) {
+                    let name = word.to_lowercase();
+                    if !self.is_function(&name) {
+                        // As in `sorted (3, 1 and 2)`.
+                        let value = self.phrase(line);
+                        return value.map_err(|_| format!("there is no function called {name}"));
+                    }
                     line.at += 2;
-                    return self.call(&word.to_lowercase(), line);
+                    return self.call(&name, line);
                 }
                 if let Some(rest) = word.to_lowercase().strip_prefix("loop-") {
                     line.at += 1;
@@ -1027,59 +1012,11 @@ impl Scope {
         self.phrase(line)
     }
 
-    fn loop_value(&self, what: &str) -> Parsed<Expr> {
-        if self.loops.is_empty() {
-            return Err(format!("loop-{what} only works inside a loop"));
-        }
-        let innermost = self.loops.len() - 1;
-        match what {
-            "index" => return Ok(Expr::LoopIndex(innermost)),
-            "value" => return Ok(Expr::LoopValue(innermost)),
-            _ => {}
-        }
-        // `loop-block` is the innermost loop that goes over blocks.
-        let depth = self
-            .loops
-            .iter()
-            .rposition(|labels| labels.contains(what))
-            .or_else(|| (self.loops[innermost].contains("anything")).then_some(innermost))
-            .ok_or_else(|| format!("no loop here goes over a {what}. loop-value always works"))?;
-        Ok(Expr::LoopValue(depth))
-    }
-
-    fn call(&mut self, name: &str, line: &mut Phrase) -> Parsed<Expr> {
-        let mut args = Vec::new();
-        while !line.sign(")") {
-            args.push(self.expr(line)?);
-            if !line.sign(",") && line.peek() != Some(&Token::Sign(")")) {
-                return Err(format!("a ( is missing its ){}", line.before()));
-            }
-        }
-        let wanted = match name {
-            "location" | "place" => 3,
-            "round" | "floor" | "ceil" | "abs" | "sqrt" => 1,
-            "min" | "max" | "mod" => 2,
-            _ => *self
-                .functions
-                .get(name)
-                .ok_or(format!("there is no function called {name}"))?,
-        };
-        if args.len() != wanted {
-            return Err(format!(
-                "{name} takes {wanted} value{}, not {}",
-                if wanted == 1 { "" } else { "s" },
-                args.len()
-            ));
-        }
-        if matches!(name, "location" | "place") {
-            let axes = <[Expr; 3]>::try_from(args).expect("counted above");
-            return Ok(Expr::Place(Box::new(axes)));
-        }
-        Ok(Expr::Call(name.to_owned(), args))
-    }
-
     fn phrase(&mut self, line: &mut Phrase) -> Parsed<Expr> {
         let boxed = Box::new;
+        if let Some(value) = self.data_phrase(line)? {
+            return Ok(value);
+        }
         for (word, value) in [("true", true), ("false", false)] {
             if line.word(word) {
                 return Ok(Expr::Const(Value::Bool(value)));
@@ -1298,7 +1235,8 @@ impl Scope {
 
     fn cond_one(&mut self, line: &mut Phrase) -> Parsed<Cond> {
         self.depth += 1;
-        let result = if self.depth > TOO_DEEP {
+        self.steps += 1;
+        let result = if self.depth > TOO_DEEP || self.steps > TOO_MANY_STEPS {
             Err("this condition is too complicated".into())
         } else {
             self.cond_one_inner(line)
@@ -1333,9 +1271,11 @@ impl Scope {
         // A bracket may hold a condition or a value; only trying tells.
         let start = line.at;
         if line.sign("(") {
+            // After `(1 and 2)` a comparison shows that it was a list.
             if let Ok(inside) = self.cond(line)
                 && line.sign(")")
                 && !matches!(inside, Cond::Truthy(_))
+                && !starts_comparison(line)
             {
                 return Ok(inside);
             }
@@ -1346,6 +1286,10 @@ impl Scope {
     }
 
     fn comparison(&mut self, left: Expr, line: &mut Phrase) -> Parsed<Cond> {
+        let left = match self.data_comparison(left, line)? {
+            Ok(condition) => return Ok(condition),
+            Err(left) => left,
+        };
         let not = |negate: bool, c: Cond| if negate { Cond::Not(Box::new(c)) } else { c };
         for (phrases, negate) in [
             (
@@ -1484,7 +1428,7 @@ fn starts_comparison(line: &Phrase) -> bool {
     match line.peek() {
         Some(Token::Word(w)) => [
             "is", "are", "isn't", "aren't", "has", "have", "contains", "contain", "does",
-            "doesn't", "don't", "exists", "exist",
+            "doesn't", "don't", "exists", "exist", "start", "starts", "end", "ends", "was", "were",
         ]
         .contains(&w.to_lowercase().as_str()),
         Some(Token::Sign(s)) => ["=", "!=", "<", ">", "<=", ">="].contains(s),
@@ -1519,7 +1463,15 @@ fn prop(line: &mut Phrase) -> Option<Prop> {
         (&["result"], Prop::Result),
         (&["price", "cost"], Prop::Price),
         (&["trades left", "stock"], Prop::Left),
-        (&["length"], Prop::Length),
+        (
+            &[
+                "length",
+                "character count",
+                "amount of characters",
+                "number of characters",
+            ],
+            Prop::Length,
+        ),
         (&["lowercase"], Prop::Lowercase),
         (&["uppercase"], Prop::Uppercase),
     ];

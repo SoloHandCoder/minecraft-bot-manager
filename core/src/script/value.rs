@@ -40,6 +40,8 @@ pub enum Value {
     Entity(Box<Entity>),
     Trade(Box<Trade>),
     List(Vec<Value>),
+    /// In milliseconds since 1970.
+    Date(i64),
 }
 
 fn plain(name: &str) -> String {
@@ -60,14 +62,7 @@ impl fmt::Display for Value {
             Self::Bool(b) => write!(f, "{b}"),
             Self::Number(n) => f.write_str(&number(*n)),
             Self::Text(t) => f.write_str(t),
-            Self::Span(s) => {
-                let (n, unit) = if *s >= 60.0 {
-                    (*s / 60.0, "minute")
-                } else {
-                    (*s, "second")
-                };
-                write!(f, "{} {unit}{}", number(n), if n == 1.0 { "" } else { "s" })
-            }
+            Self::Span(s) => f.write_str(&super::time::show_span(*s)),
             Self::Kind(name) => f.write_str(&plain(name)),
             Self::Item(name, count) => write!(f, "{count} {}", plain(name)),
             Self::Place([x, y, z]) => {
@@ -100,6 +95,7 @@ impl fmt::Display for Value {
                 }
                 Ok(())
             }
+            Self::Date(date) => f.write_str(&super::time::show_date(*date)),
         }
     }
 }

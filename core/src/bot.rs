@@ -488,6 +488,7 @@ impl Bot {
                 let bot = self.clone();
                 Arc::new(move |text| bot.log(LogKind::Script, text))
             },
+            self.store.variables().clone(),
             move |outcome| {
                 match outcome {
                     script::Outcome::Finished => {
