@@ -1,4 +1,4 @@
-# Scripting
+# Scripting guide
 
 Scripts are written in plain English, in the style of
 [Skript](https://github.com/SkriptLang/Skript). If you have used Skript before you

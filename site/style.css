@@ -66,13 +66,15 @@ pre code { font-size: inherit; }
 .shot { padding-top: 88px; }
 .shot img { display: block; width: 100%; height: auto; margin-top: 28px; border: 1px solid var(--line); border-radius: 6px; }
 
-.doc { max-width: var(--wide); margin: auto; padding: 48px 24px 96px; display: grid; grid-template-columns: 200px minmax(0, 74ch); gap: 56px; }
-.doc > article:only-child { grid-column: 1 / -1; max-width: 76ch; }
+.doc { max-width: var(--wide); margin: auto; padding: 48px 24px 96px; display: grid; grid-template: "contents title" "contents text" 1fr / 200px minmax(0, 74ch); column-gap: 56px; }
+.doc > h1 { grid-area: title; font-size: 42px; margin-bottom: 20px; }
+.doc > .contents { grid-area: contents; }
+.doc > article { grid-area: text; }
+.doc > article > :first-child { margin-top: 0; }
 .contents ul { position: sticky; top: 24px; list-style: none; margin: 0; padding: 0; font-size: 16px; }
 .contents a { display: block; padding: 5px 0; color: var(--soft); text-decoration: none; }
 .contents a:hover { color: var(--text); text-decoration: underline; }
 article { min-width: 0; }
-article h1 { font-size: 42px; margin-bottom: 20px; }
 article h2 { font-size: 27px; margin: 52px 0 14px; scroll-margin-top: 16px; }
 article h3 { font-size: 20px; margin: 32px 0 10px; }
 article p, article ul, article ol, article pre, article .table { margin: 0 0 18px; }
@@ -89,9 +91,10 @@ footer p { max-width: var(--wide); margin: auto; padding: 24px; font-size: 16px;
 
 @media (max-width: 860px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding: 40px 0 64px; }
-  .doc { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-top: 32px; }
+  .doc { grid-template: "title" "contents" "text" / minmax(0, 1fr); padding-top: 32px; }
+  .contents { margin-bottom: 32px; }
   .contents ul { position: static; columns: 2; }
-  article h1 { font-size: 35px; }
+  .doc > h1 { font-size: 35px; }
   .home h2 { font-size: 28px; }
   .counts a { grid-template-columns: 88px minmax(0, 1fr); }
   .counts :is(span, code) { grid-column: 2; }

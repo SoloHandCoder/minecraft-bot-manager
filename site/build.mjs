@@ -10,7 +10,7 @@ const REPO = "https://github.com/SoloHandCoder/minecraft-bot-manager";
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const TOKEN =
-  /(?<comment>#.*)|(?<string>"(?:%[^%]*%|""|[^"%])*")|(?<variable>\{[^}]*\})|(?<action>\b(?:say|send|run command|print|go|follow|jump|look|mine|use|attack|collect|hold|eat|drop|open|close|take|put|buy|sell)\b)|(?<keyword>\b(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|not|and|or|contains|has|set|to|add|remove|delete|from)\b)|(?<number>\b\d+\b)|[\w'-]+|[^\w]/gi;
+  /(?<comment>#.*)|(?<string>"(?:%[^%]*%|""|[^"%])*")|(?<variable>\{[^}]*\})|(?<action>\b(?:say|send|run command|print|make|go|follow|jump|look|mine|use|attack|collect|hold|eat|drop|open|close|take|put|buy|sell)\b)|(?<keyword>\b(?:on|every|as|local|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|not|and|or|contains|has|set|to|add|remove|delete|from)\b)|(?<number>\b\d+\b)|[\w'-]+|[^\w]/gi;
 
 const highlight = (code) =>
   code.replace(TOKEN, (text, ...args) => {
@@ -79,15 +79,20 @@ function page(file, title, description, body, head = "") {
   );
 }
 
-function doc(file, source, title, description) {
-  const { html, headings } = render(read(source));
+/** A page to read: its title, what is on it, and the text. */
+function article(file, title, description, html, headings) {
   const contents = headings.map(([id, name]) => `<li><a href="#${id}">${name}</a></li>`).join("");
   page(
     file,
     `${title} - Minecraft Bot Manager`,
     description,
-    `<div class="doc"><nav class="contents" aria-label="On this page"><ul>${contents}</ul></nav><article>${html}</article></div>`,
+    `<div class="doc"><h1>${title}</h1><nav class="contents" aria-label="On this page"><ul>${contents}</ul></nav><article>${html}</article></div>`,
   );
+}
+
+function doc(file, source, title, description) {
+  const { html, headings } = render(read(source));
+  article(file, title, description, html.replace(/<h1.*<\/h1>\n/, ""), headings);
 }
 
 rmSync(out, { recursive: true, force: true });
@@ -108,26 +113,32 @@ for (const [from, to] of [
   cpSync(new URL(from, root), new URL(to, out));
 }
 
-page(
+const download = read("site/download.html").replaceAll("REPO", REPO);
+article(
   "download.html",
-  "Download - Minecraft Bot Manager",
+  "Download",
   "Download Minecraft Bot Manager for Windows, macOS or Linux.",
-  read("site/download.html").replaceAll("REPO", REPO),
+  download,
+  [...download.matchAll(/<h2 id="(.+?)">(.+?)<\/h2>/g)].map(([, id, name]) => [id, name]),
 );
 doc("getting-started.html", "docs/getting-started.md", "Getting started", "Add a bot, connect it and run a script.");
-doc("scripting.html", "docs/scripting.md", "Scripting", "Everything a bot script can do.");
+doc("scripting.html", "docs/scripting.md", "Scripting guide", "Everything a bot script can do.");
 
 const examples = readdirSync(new URL("core/starter-scripts/", root))
   .sort()
   .map((file) => {
     const name = file.replace(".sk", "").replaceAll("-", " ");
-    return `<h2 id="${slug(name)}">${name[0].toUpperCase()}${name.slice(1)}</h2>\n${script(read(`core/starter-scripts/${file}`))}`;
+    const title = name[0].toUpperCase() + name.slice(1);
+    return { heading: [slug(name), title], code: script(read(`core/starter-scripts/${file}`)) };
   });
-page(
+article(
   "examples.html",
-  "Examples - Minecraft Bot Manager",
+  "Examples",
   "Bot scripts that come with the app.",
-  `<div class="doc"><article><h1>Examples</h1><p>These come with the app. Change the options at the top to suit you, or copy parts into a script of your own.</p>${examples.join("\n")}</article></div>`,
+  `<p>These come with the app. Change the options at the top to suit you, or copy parts into a script of your own.</p>${examples
+    .map(({ heading: [id, title], code }) => `<h2 id="${id}">${title}</h2>\n${code}`)
+    .join("\n")}`,
+  examples.map(({ heading }) => heading),
 );
 const TYPES = {
   Event: "Something that happens, and starts your lines.",
