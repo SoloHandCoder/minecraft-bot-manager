@@ -10,6 +10,7 @@ use crate::{
     console::{Console, HELP, Input},
     script::{self, Outcome, Roster, RunningScript, Said, Setting},
     store::Store,
+    translator::Translators,
     types::*,
 };
 
@@ -43,6 +44,7 @@ pub struct Manager {
     console: Arc<Console>,
     bots: RwLock<Vec<Arc<Bot>>>,
     roster: Arc<Roster>,
+    translators: Arc<Translators>,
     /// The scripts that run once for all bots.
     global: Arc<Mutex<Vec<RunningScript>>>,
 }
@@ -80,6 +82,7 @@ impl Manager {
             console,
             bots: Default::default(),
             roster: Default::default(),
+            translators: Translators::new(store.dir()),
             global: Default::default(),
             store,
         };
@@ -95,6 +98,7 @@ impl Manager {
             self.store.clone(),
             self.sink.clone(),
             self.roster.clone(),
+            self.translators.clone(),
             move |bot| start_scripts(&store, bot),
         )
     }

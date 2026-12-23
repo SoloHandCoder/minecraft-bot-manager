@@ -72,7 +72,7 @@ export function settingsPage() {
     setText(
       versionHint,
       several
-        ? "Bots join servers as this version, unless you give a bot its own. It counts from the next time a bot connects."
+        ? "Choose the version of the servers your bots join, or give a bot its own. It counts from the next time a bot connects. Other versions need Java 17 or newer, download ViaProxy (53 MB) once, and for now only work with bots that join by username."
         : "The version your bots join servers with.",
     );
     auto.checked = settings?.auto_update ?? false;

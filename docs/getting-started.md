@@ -2,7 +2,8 @@
 
 ## What you need
 
-- A **Minecraft Java Edition 26.4.1** server that you own, or that allows bots.
+- A **Minecraft Java Edition** server that you own, or that allows bots. Version
+  26.4.1 works best, and [other versions](#other-minecraft-versions) work too.
   Many public servers ban bots and the accounts used for them. Bedrock servers and
   other versions don't work.
 - For most servers, a Microsoft account with Minecraft for each bot that is online
@@ -58,7 +59,7 @@ older can't do this: download the newest version once by hand.
 ## If something goes wrong
 
 **The bot can't connect.** Check that you can join the same address yourself, and
-that the server runs Minecraft 26.4.1.
+that the Minecraft version in Settings is the one the server runs.
 
 **It gets kicked straight away.** The reason is on the bot's page. If the server has
 a whitelist, add the bot to it. If it says the username couldn't be verified, the
@@ -83,3 +84,23 @@ Bots, scripts and accounts are files in the app's data folder, on your computer:
 
 `accounts.json` holds Microsoft sign-in tokens, unencrypted. Never share that file:
 anyone who has it can use those accounts.
+
+## Other Minecraft versions
+
+Bots speak Minecraft 26.4.1. For a server with another version, from 1.8 up, choose
+it under **Settings > Minecraft version**. Not sure which one it is? Choose **Same as
+the server**. You can also give one bot its own version when you add or edit it.
+
+This needs two things:
+
+- **Java 17 or newer** on your computer. You can get it from
+  [adoptium.net](https://adoptium.net).
+- **A server that lets bots in with only a username.** Bots with a Microsoft account
+  can only join 26.4.1 servers for now.
+
+The first time, the app downloads [ViaProxy](https://github.com/ViaVersion/ViaProxy)
+(53 MB), a separate program that translates between Minecraft versions. After that,
+a bot needs a few seconds longer to join.
+
+Things that don't exist in the older version, such as newer blocks, don't work there.
+On servers before 1.17, moving items, trading and crafting take a bit longer.

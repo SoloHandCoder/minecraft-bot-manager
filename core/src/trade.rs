@@ -72,7 +72,7 @@ fn price(base: i32, demand: i32, multiplier: f32, special: i32, max_stack: i32) 
     (base + from_demand + special).clamp(1, max_stack.max(1))
 }
 
-trait MaxStack {
+pub(crate) trait MaxStack {
     fn max_stack(&self) -> i32;
 }
 impl MaxStack for ItemStack {
@@ -86,6 +86,7 @@ impl MaxStack for ItemStack {
 /// An open trading screen. It closes when dropped, and the server then hands
 /// back any payment left in it.
 pub struct Trading {
+    translated: bool,
     client: Client,
     screen: ContainerHandle,
     pub offers: Vec<Offer>,
@@ -118,6 +119,7 @@ impl Trading {
         let packet: &ClientboundMerchantOffers = packet.as_deref().expect("checked above");
         let offers = packet.offers.iter().map(Offer::from_packet).collect();
         Ok(Self {
+            translated: session.translated,
             client,
             screen,
             offers,
@@ -147,7 +149,8 @@ impl Trading {
             };
             let before = self.count(offer.result.item)?;
             self.screen.left_click(RESULT_SLOT);
-            sleep(TICK).await;
+            // Old servers ignore a click until the one before it is settled.
+            sleep(TICK * if self.translated { 4 } else { 1 }).await;
             self.screen.left_click(room);
             // Our own guess shows up at once, so wait for the server's version
             // before believing it.

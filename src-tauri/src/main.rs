@@ -6,8 +6,8 @@ mod updates;
 use std::{collections::BTreeMap, sync::Arc};
 
 use botcore::{
-    BotConfig, ConsoleLine, CoreEvent, EventSink, LogLine, MINECRAFT_VERSION, Manager, QuickAction,
-    ScriptSettings, Settings, Snapshot, Store,
+    AUTOMATIC, BotConfig, ConsoleLine, CoreEvent, EventSink, LogLine, MINECRAFT_VERSION, Manager,
+    QuickAction, ScriptSettings, Settings, Snapshot, Store, VERSIONS,
     auth::{self, AccountView},
 };
 use serde::Serialize;
@@ -131,10 +131,25 @@ struct Version {
 
 #[tauri::command]
 fn minecraft_versions() -> Vec<Version> {
-    vec![Version {
-        id: MINECRAFT_VERSION.into(),
-        label: MINECRAFT_VERSION.into(),
-    }]
+    let label = |version: &str| match version {
+        MINECRAFT_VERSION => format!("{version} (works best)"),
+        version => version.replace('-', " to "),
+    };
+    let mut versions: Vec<_> = VERSIONS
+        .iter()
+        .map(|v| Version {
+            id: (*v).into(),
+            label: label(v),
+        })
+        .collect();
+    versions.insert(
+        1,
+        Version {
+            id: AUTOMATIC.into(),
+            label: "Same as the server".into(),
+        },
+    );
+    versions
 }
 
 #[derive(Serialize)]

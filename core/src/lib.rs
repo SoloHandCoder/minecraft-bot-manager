@@ -9,11 +9,13 @@ mod script;
 mod store;
 mod surroundings;
 mod trade;
+mod translator;
 mod types;
 
 pub use manager::{Manager, QuickAction};
 pub use script::check_syntax;
 pub use store::Store;
+pub use translator::{AUTOMATIC, VERSIONS};
 pub use types::*;
 
 /// The version Azalea speaks.

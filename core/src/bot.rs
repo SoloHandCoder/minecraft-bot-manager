@@ -19,7 +19,7 @@ use azalea::{
     join::CreateConnectionTask,
     prelude::Account,
     protocol::{
-        address::ResolvableAddr,
+        address::{ResolvableAddr, ServerAddr},
         packets::game::{ClientboundGamePacket, ClientboundMerchantOffers},
     },
     world::WorldName,
@@ -32,10 +32,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    auth,
+    MINECRAFT_VERSION, auth,
     script::{self, GameEvent, Roster, RunningScript, Said, Setting, Watch, Watcher, Who},
     store::Store,
     surroundings::Surroundings,
+    translator::{Translator, Translators, is_known},
     types::*,
 };
 
@@ -56,6 +57,8 @@ pub struct Session {
     pub surroundings: Arc<Mutex<Surroundings>>,
     /// How many walks scripts have begun. Only the newest one goes on.
     pub walks: Arc<AtomicU32>,
+    /// Whether it goes through ViaProxy.
+    pub translated: bool,
     /// The address the user typed.
     pub server: String,
 }
@@ -78,6 +81,7 @@ pub struct Bot {
     session: Mutex<Option<Session>>,
     scripts: Mutex<Vec<RunningScript>>,
     roster: Arc<Roster>,
+    translators: Arc<Translators>,
     /// Called each time the bot has joined.
     joined: Joined,
 }
@@ -99,6 +103,7 @@ impl Bot {
         store: Store,
         sink: EventSink,
         roster: Arc<Roster>,
+        translators: Arc<Translators>,
         joined: impl Fn(&Arc<Bot>) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -115,6 +120,7 @@ impl Bot {
             session: Default::default(),
             scripts: Default::default(),
             roster,
+            translators,
             joined: Box::new(joined),
         })
     }
@@ -242,9 +248,11 @@ impl Bot {
 
     async fn run(self: Arc<Self>, stop: CancellationToken) {
         let mut delay = RECONNECT_MIN;
+        // Kept while trying again, as it takes a while to start.
+        let mut translator = None;
         loop {
             self.set_status(Status::Connecting, None);
-            let end = self.play(&stop).await;
+            let end = self.play(&stop, &mut translator).await;
             self.end_session().await;
             let (reason, retry) = match end {
                 End::Stopped => {
@@ -301,14 +309,43 @@ impl Bot {
         }
     }
 
+    /// The Minecraft version to join with.
+    fn version(&self, config: &BotConfig) -> Result<String> {
+        let version = match &config.minecraft_version {
+            Some(version) => version.clone(),
+            None => self.store.settings()?.minecraft_version,
+        };
+        if !is_known(&version) {
+            return Err(Error::invalid(format!(
+                "Bots can't join Minecraft {version}. Choose another version."
+            )));
+        }
+        Ok(version)
+    }
+
     /// Joins the server and stays until something ends the connection.
-    async fn play(self: &Arc<Self>, stop: &CancellationToken) -> End {
+    async fn play(
+        self: &Arc<Self>,
+        stop: &CancellationToken,
+        translator: &mut Option<Arc<Translator>>,
+    ) -> End {
         let config = self.config();
         self.log(LogKind::Info, format!("Connecting to {}", config.server));
         let lost = |reason: String| End::Lost {
             reason,
             was_online: false,
         };
+
+        let version = match self.version(&config) {
+            Ok(version) => version,
+            Err(e) => return End::Failed(e.to_string()),
+        };
+        let translate = version != MINECRAFT_VERSION;
+        if translate && matches!(config.login, Login::Microsoft { .. }) {
+            return End::Failed(format!(
+                "Bots with a Microsoft account can only join {MINECRAFT_VERSION} servers for now."
+            ));
+        }
 
         let account = match &config.login {
             Login::Offline { username } => Account::offline(username),
@@ -320,13 +357,31 @@ impl Bot {
                 },
             },
         };
-        let address = tokio::select! {
+        let mut address = tokio::select! {
             () = stop.cancelled() => return End::Stopped,
             result = timeout(JOIN_TIMEOUT, config.server.as_str().resolve()) => match result {
                 Ok(Ok(address)) => address,
                 _ => return lost(format!("Couldn't find the server {}.", config.server)),
             },
         };
+
+        if translate {
+            let bot = self.clone();
+            let say = move |text: &str| bot.log(LogKind::Info, text);
+            let running = tokio::select! {
+                () = stop.cancelled() => return End::Stopped,
+                result = self.translators.get(say) => match result {
+                    Ok(running) => running,
+                    Err(e) => return End::Failed(e),
+                },
+            };
+            // It looks the server up by itself, from what was typed.
+            let Ok(server) = ServerAddr::try_from(config.server.as_str()) else {
+                return End::Failed(format!("{} isn't an address.", config.server));
+            };
+            address = running.address_of(&server, &version);
+            *translator = Some(running);
+        }
 
         let (events_tx, mut events) = mpsc::unbounded_channel();
         let opts = StartClientOpts::new(account, address, Some(events_tx));
@@ -348,6 +403,7 @@ impl Bot {
             watch: watch.clone(),
             surroundings: surroundings.clone(),
             walks: Default::default(),
+            translated: translate,
             server: config.server.clone(),
         });
         let mut watcher = Watcher::new(watch, game.clone(), surroundings);
@@ -452,6 +508,9 @@ impl Bot {
                     let reason = reason.map(|r| r.to_string()).filter(|r| !r.is_empty());
                     return End::Lost {
                         reason: match reason {
+                            Some(r) if r.contains("Connect failed:") => {
+                                format!("Couldn't connect to {}.", config.server)
+                            }
                             Some(r) => format!("Kicked by the server: {r}"),
                             None => "The connection closed.".into(),
                         },

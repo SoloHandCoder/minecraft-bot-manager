@@ -28,7 +28,7 @@ use azalea::{
         builtin::Attribute,
         holder::{
             default::{VANILLA_REGISTRY_CONTENTS, VANILLA_TAGS},
-            recipe::RecipeData,
+            recipe::{Ingredient, RecipeData},
         },
         item::{ItemComponentsExt, ItemStack, components, components::EquipmentSlot},
     },
@@ -379,6 +379,15 @@ impl BotBody {
     }
 
     /// One of the bot's 36 slots in whichever screen is open.
+    /// Moves everything in a slot of the open screen to the bot's own slots.
+    async fn to_own(&self, slot: &SlotRef) -> Did {
+        let own = self.client().get_container().map_err(text)?;
+        let own = own.player_slots().map_err(text)?;
+        quick_move(slot, &own, self.click_pause())
+            .await
+            .map_err(text)
+    }
+
     fn own_slot(&self, slot: usize) -> Did<SlotRef> {
         let screen = self.client().get_container().map_err(text)?;
         let slots = screen.player_slots().map_err(text)?;
@@ -700,7 +709,7 @@ impl BotBody {
         let from = self.own_slot(slot)?;
         let to = screen.slot_ref_for(index);
         let name = from.item().map_err(text)?.kind();
-        swap(&from, &to);
+        swap(&from, &to, self.click_pause()).await;
         // The server says so if it disagrees.
         sleep(TICK * 5).await;
         let worn = own_gear_item(self.client(), gear);
@@ -740,9 +749,8 @@ impl BotBody {
             if name.is_some_and(|n| !groups::fits(&item.name, n)) {
                 continue;
             }
-            screen
-                .slot_ref_for(gear_index(gear).unwrap_or(5))
-                .shift_click();
+            let worn = screen.slot_ref_for(gear_index(gear).unwrap_or(5));
+            self.to_own(&worn).await?;
             sleep(TICK * 5).await;
             if own_gear(self.client(), gear).is_some() {
                 return Err(format!("{} can't be taken off", say(&item.name)));
@@ -913,7 +921,12 @@ impl BotBody {
         }
         let slot = self.slot_of(pick)?;
         let screen = self.own_screen().await?;
-        swap(&self.own_slot(slot)?, &screen.slot_ref_for(45_usize));
+        swap(
+            &self.own_slot(slot)?,
+            &screen.slot_ref_for(45_usize),
+            self.click_pause(),
+        )
+        .await;
         sleep(TICK * 4).await;
         Ok(())
     }
@@ -951,12 +964,16 @@ impl BotBody {
             }
             let before = there.count();
             let from = self.own_slot(own)?;
+            let pause = self.click_pause();
             from.left_click();
+            sleep(pause).await;
             if stack.count() <= left {
                 to.left_click();
+                sleep(pause).await;
             } else {
                 for _ in 0..left {
                     to.right_click();
+                    sleep(pause).await;
                 }
             }
             from.left_click();
@@ -1047,6 +1064,13 @@ impl BotBody {
             for (kind, yields, _) in &kinds {
                 let was = made();
                 let done = match &table {
+                    _ if self.session.translated => {
+                        let screen = self.client().get_container();
+                        match screen {
+                            Ok(screen) => self.craft_slowly(&screen, *kind).await,
+                            Err(_) => Err(CraftingError::NotACraftingMenu),
+                        }
+                    }
                     Some(table) => table.craft(*kind).await,
                     None => self.client().craft_2x2(*kind).await,
                 };
@@ -1080,18 +1104,104 @@ impl BotBody {
         result
     }
 
+    /// Makes one of something with a pause after each click, for servers that
+    /// ignore clicks in quick succession.
+    async fn craft_slowly(
+        &self,
+        screen: &ContainerHandleRef,
+        kind: ItemKind,
+    ) -> std::result::Result<ItemStack, CraftingError> {
+        let pause = self.click_pause();
+        // The result is slot 0 and the grid comes after it, on both screens.
+        let width = match screen.menu()?.kind() {
+            Some(_) => 3,
+            None => 2,
+        };
+        let allowed = |ingredient: &Ingredient, stack: &ItemStack| {
+            stack.is_present() && ingredient.allowed.contains(stack.kind(), &VANILLA_TAGS)
+        };
+        let mut wanted = Vec::new();
+        match VANILLA_REGISTRY_CONTENTS.recipe.get(kind.into()) {
+            Some(RecipeData::CraftingShaped { pattern, .. }) => {
+                for (y, row) in pattern.pattern.iter().enumerate() {
+                    for (x, key) in row.chars().enumerate() {
+                        if let Some(ingredient) = pattern.key.get(&key) {
+                            if x >= width || y >= width {
+                                return Err(CraftingError::UnusedIngredients);
+                            }
+                            wanted.push((1 + y * width + x, ingredient));
+                        }
+                    }
+                }
+            }
+            Some(RecipeData::CraftingShapeless { ingredients, .. }) => {
+                if ingredients.len() > width * width {
+                    return Err(CraftingError::UnusedIngredients);
+                }
+                wanted.extend(ingredients.iter().enumerate().map(|(i, one)| (1 + i, one)));
+            }
+            _ => return Err(CraftingError::UnknownRecipeKind),
+        }
+        for slot in 1..=width * width {
+            let slot = screen.slot_ref_for(slot);
+            if slot.item()?.is_present() {
+                quick_move(&slot, &screen.player_slots()?, pause).await?;
+            }
+        }
+        // Make sure there is enough before moving anything.
+        let own = screen.player_slots()?;
+        let mut left = Vec::new();
+        for slot in &own {
+            left.push(slot.item()?.count());
+        }
+        let mut moves = Vec::new();
+        for (to, ingredient) in wanted {
+            let mut from = None;
+            for (i, slot) in own.iter().enumerate() {
+                if left[i] > 0 && allowed(ingredient, &slot.item()?) {
+                    from = Some(i);
+                    break;
+                }
+            }
+            let from = from.ok_or(CraftingError::MissingIngredients)?;
+            left[from] -= 1;
+            moves.push((from, to));
+        }
+        for (from, to) in moves {
+            own[from].left_click();
+            sleep(pause).await;
+            screen.slot_ref_for(to).right_click();
+            sleep(pause).await;
+            own[from].left_click();
+            sleep(pause).await;
+        }
+        let result = screen.slot_ref_for(0_usize);
+        self.until(TICK * 40, || result.item().is_ok_and(|i| i.is_present()))
+            .await;
+        let made = result.item()?;
+        if made.is_empty() {
+            return Err(CraftingError::NoResult);
+        }
+        quick_move(&result, &screen.player_slots()?, pause).await?;
+        Ok(made)
+    }
+
     /// Moves some of an item into a slot of the open screen.
     async fn load(&self, name: &str, count: i32, to: &SlotRef) -> Did<i32> {
         let slot = self.slot_of(&Chosen::of(name))?;
         let from = self.own_slot(slot)?;
         let there = from.item().map_err(text)?.count();
         let before = self.count_of(name);
+        let pause = self.click_pause();
         from.left_click();
+        sleep(pause).await;
         if there <= count {
             to.left_click();
+            sleep(pause).await;
         } else {
             for _ in 0..count {
                 to.right_click();
+                sleep(pause).await;
             }
         }
         from.left_click();
@@ -1131,7 +1241,7 @@ impl BotBody {
         let amount = |s: &SlotRef| s.item().map(|i| i.count()).map_err(text);
         // Whatever someone left inside would get in the way.
         if amount(&output)? > 0 {
-            output.shift_click();
+            self.to_own(&output).await?;
             sleep(TICK * 4).await;
         }
         if amount(&input)? > 0 {
@@ -1179,7 +1289,7 @@ impl BotBody {
             let ready = amount(&output)?;
             let waiting = amount(&input)?;
             if ready > 0 && (waiting == 0 || ready >= 16) {
-                output.shift_click();
+                self.to_own(&output).await?;
                 sleep(TICK * 4).await;
                 let left = amount(&output)?;
                 if left == ready {
@@ -1199,7 +1309,7 @@ impl BotBody {
         if result.is_err() {
             for slot in [&input, &output] {
                 if amount(slot)? > 0 {
-                    slot.shift_click();
+                    self.to_own(slot).await?;
                     sleep(TICK * 2).await;
                 }
             }
@@ -1227,7 +1337,13 @@ impl BotBody {
             .await
             .map_err(|_| "the anvil didn't open")?;
         sleep(TICK * 4).await;
-        self.own_slot(slot)?.shift_click();
+        quick_move(
+            &self.own_slot(slot)?,
+            &[screen.slot_ref_for(0_usize)],
+            self.click_pause(),
+        )
+        .await
+        .map_err(text)?;
         sleep(TICK * 4).await;
         self.client().write_packet(ServerboundRenameItem {
             name: name.to_owned(),
@@ -1237,7 +1353,7 @@ impl BotBody {
             .until(TICK * 20, || output.item().is_ok_and(|i| i.is_present()))
             .await;
         if ready {
-            output.shift_click();
+            self.to_own(&output).await?;
             sleep(TICK * 5).await;
         }
         drop(screen);
@@ -1298,9 +1414,11 @@ impl BotBody {
 }
 
 /// Swaps what is in two slots.
-fn swap(a: &SlotRef, b: &SlotRef) {
+async fn swap(a: &SlotRef, b: &SlotRef, pause: Duration) {
     a.left_click();
+    sleep(pause).await;
     b.left_click();
+    sleep(pause).await;
     a.left_click();
 }
 
@@ -1356,7 +1474,12 @@ impl ActBody for BotBody {
             }
             Deed::MoveSlot(from, to) => {
                 if from != to {
-                    swap(&self.own_slot(from)?, &self.own_slot(to)?);
+                    swap(
+                        &self.own_slot(from)?,
+                        &self.own_slot(to)?,
+                        self.click_pause(),
+                    )
+                    .await;
                     sleep(TICK * 4).await;
                 }
                 Ok(())
@@ -1377,7 +1500,7 @@ impl ActBody for BotBody {
                 if before == 0 {
                     return Err("that slot is empty".into());
                 }
-                slot.shift_click();
+                self.to_own(&slot).await?;
                 sleep(TICK * 4).await;
                 if slot.count().map_err(text)? == before {
                     return Err("the bot has no room for it".into());

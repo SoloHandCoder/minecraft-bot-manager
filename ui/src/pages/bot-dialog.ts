@@ -34,7 +34,7 @@ export function botDialog(existing: BotConfig | null, saved: (config: BotConfig)
   const version = h(
     "select",
     {},
-    h("option", { value: "" }, `The one from Settings (${state.settings?.minecraft_version ?? "default"})`),
+    h("option", { value: "" }, `The one from Settings (${state.versions.find((v) => v.id === state.settings?.minecraft_version)?.label ?? "default"})`),
     ...state.versions.map((v) => h("option", { value: v.id }, v.label)),
   );
   version.value = existing?.minecraft_version ?? "";

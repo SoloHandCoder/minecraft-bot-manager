@@ -11,7 +11,10 @@ use std::{
 use azalea::{
     BlockPos, Client, Vec3, WalkDirection,
     block::BlockStates,
-    container::handle::ContainerHandle,
+    container::{
+        handle::{ContainerError, ContainerHandle},
+        slot_ref::SlotRef,
+    },
     core::entity_id::MinecraftEntityId,
     ecs::entity::Entity as EcsEntity,
     entity::{
@@ -43,7 +46,7 @@ use super::{
 };
 use crate::{
     bot::{Session, inventory, short},
-    trade::{self, Trading},
+    trade::{self, MaxStack, Trading},
 };
 
 #[path = "world_act.rs"]
@@ -130,6 +133,15 @@ pub(super) fn describe(client: &Client, entity: EcsEntity) -> Option<Entity> {
 }
 
 impl BotBody {
+    /// How long to wait between two clicks. Servers before 1.17 ignore a click
+    /// until the one before it is settled.
+    pub(super) fn click_pause(&self) -> Duration {
+        match self.session.translated {
+            true => TICK * 4,
+            false => Duration::ZERO,
+        }
+    }
+
     pub fn new(session: Session) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
@@ -532,12 +544,19 @@ impl Body for BotBody {
             return Err("there is no block there".into());
         }
         self.reach_block(pos, false, WALK_LIMIT).await?;
-        // Gives up on blocks that can't be broken, such as bedrock.
-        let _ = timeout(Duration::from_secs(60), client.mine_with_auto_tool(pos)).await;
-        client.left_click_mine(false);
-        // The server puts the block back if it disagrees that it broke.
-        sleep(TICK * 5).await;
-        if BlockKind::from(state()) == BlockKind::from(before) {
+        let there = || BlockKind::from(state()) == BlockKind::from(before);
+        // Older servers can disagree about the time it took, so try those twice.
+        for _ in 0..if self.session.translated { 2 } else { 1 } {
+            // Gives up on blocks that can't be broken, such as bedrock.
+            let _ = timeout(Duration::from_secs(60), client.mine_with_auto_tool(pos)).await;
+            client.left_click_mine(false);
+            // The server puts the block back if it disagrees that it broke.
+            sleep(TICK * 5).await;
+            if !there() {
+                break;
+            }
+        }
+        if there() {
             return Err("the block didn't break".into());
         }
         self.broke(pos, before.into());
@@ -689,7 +708,7 @@ impl Body for BotBody {
         }
         let mut moved = 0;
         for kind in kinds {
-            moved += move_items(&screen, kind, count - moved, taking).await?;
+            moved += move_items(&screen, kind, count - moved, taking, self.click_pause()).await?;
         }
         Ok(moved)
     }
@@ -763,7 +782,25 @@ impl Body for BotBody {
         if times == 0 && count > 0 {
             return Err(format!("the villager buys {each} {name} at a time"));
         }
-        let done = trading.trade(index, times.unsigned_abs()).await?;
+        let times_wanted = times.unsigned_abs();
+        let mut done = 0;
+        if self.session.translated {
+            // An old server only tells us everything again when it is opened anew.
+            while trading.trade(index, 1).await? > 0 {
+                done += 1;
+                if done >= times_wanted {
+                    break;
+                }
+                drop(trading);
+                sleep(TICK * 5).await;
+                trading = self.open_trades(villager).await?;
+                if trading.offers.len() <= index {
+                    break;
+                }
+            }
+        } else {
+            done = trading.trade(index, times_wanted).await?;
+        }
         // The server hands back leftover payment once the screen closes.
         drop(trading);
         sleep(TICK * 5).await;
@@ -790,11 +827,54 @@ impl Body for BotBody {
 ///
 /// Azalea has `take` for this, but the pinned version reports a full inventory
 /// after the first stack.
+/// Moves everything in a slot to others, like a shift click. Servers before 1.17
+/// pick other slots for that than we would guess, so there each click is made
+/// by hand.
+async fn quick_move(slot: &SlotRef, to: &[SlotRef], pause: Duration) -> Result<(), ContainerError> {
+    if pause.is_zero() {
+        slot.shift_click();
+        return Ok(());
+    }
+    let stack = slot.item()?;
+    let mut left = stack.count();
+    // Piles that are already there first, then empty slots.
+    let mut targets = Vec::new();
+    for empty in [false, true] {
+        for target in to {
+            let there = target.item()?;
+            let room = match (there.is_empty(), empty) {
+                (true, true) => stack.max_stack(),
+                (false, false) if there.is_compatible(&stack) => stack.max_stack() - there.count(),
+                _ => 0,
+            };
+            if room > 0 && left > 0 {
+                targets.push(target);
+                left -= room;
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Ok(());
+    }
+    slot.left_click();
+    sleep(pause).await;
+    for target in targets {
+        target.left_click();
+        sleep(pause).await;
+    }
+    if left > 0 {
+        slot.left_click();
+        sleep(pause).await;
+    }
+    Ok(())
+}
+
 async fn move_items(
     screen: &ContainerHandle,
     kind: ItemKind,
     wanted: i32,
     taking: bool,
+    pause: Duration,
 ) -> Did<i32> {
     let start = trade::count_items(screen, kind).map_err(text)?;
     let (from, to) = if taking {
@@ -810,7 +890,7 @@ async fn move_items(
             continue;
         }
         if stack.count() <= left {
-            slot.shift_click();
+            quick_move(&slot, &to, pause).await.map_err(text)?;
             sleep(TICK * 2).await;
             let after = slot.item().map_err(text)?;
             let remaining = if after.kind() == kind {
@@ -825,6 +905,7 @@ async fn move_items(
         } else {
             // Pick up the stack, put items down one by one, return the rest.
             slot.left_click();
+            sleep(pause).await;
             'placing: for target in &to {
                 loop {
                     let there = target.item().map_err(text)?;
@@ -837,6 +918,7 @@ async fn move_items(
                         break 'placing;
                     }
                     target.right_click();
+                    sleep(pause).await;
                     left -= 1;
                 }
             }
