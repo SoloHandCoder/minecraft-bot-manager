@@ -259,7 +259,7 @@ impl Manager {
             Some(id) => vec![self.bot(id)?],
             None => self.bots.read().clone(),
         };
-        self.console.log(LogKind::Input, text, None);
+        self.console.input(bot, text);
         let info = |text: String| self.console.log(LogKind::Info, text, None);
         let online = || -> Result<Vec<Arc<Bot>>> {
             let online: Vec<_> = bots

@@ -39,6 +39,14 @@ impl Console {
         })
     }
 
+    /// What the user typed, for one bot or for all.
+    pub fn input(&self, bot: Option<&str>, text: &str) {
+        self.push(ConsoleLine {
+            line: LogLine::now(LogKind::Input, text, None),
+            bot: bot.map(str::to_owned),
+        });
+    }
+
     pub fn log(&self, kind: LogKind, text: impl Into<String>, script: Option<String>) {
         self.push(ConsoleLine {
             line: LogLine::now(kind, text, script),

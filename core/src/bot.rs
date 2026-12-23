@@ -47,6 +47,8 @@ pub struct Session {
     pub events: broadcast::Sender<GameEvent>,
 }
 
+type Joined = Box<dyn Fn(&Arc<Bot>) + Send + Sync>;
+
 struct Connection {
     stop: CancellationToken,
     thread: thread::JoinHandle<()>,
@@ -63,7 +65,7 @@ pub struct Bot {
     session: Mutex<Option<Session>>,
     scripts: Mutex<Vec<RunningScript>>,
     /// Called each time the bot has joined.
-    joined: Box<dyn Fn(&Arc<Bot>) + Send + Sync>,
+    joined: Joined,
 }
 
 enum End {
