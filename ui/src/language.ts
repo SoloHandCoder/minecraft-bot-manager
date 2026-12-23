@@ -4,9 +4,9 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 
 const KEYWORDS =
-  /^(?:on|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
+  /^(?:on|at|every|function|return|options|if|else|while|loop|times|exit|continue|stop|wait|until|is|are|isn't|aren't|not|and|or|contains?|has|doesn't|set|to|add|remove|delete|clear|from)\b/i;
 const ACTIONS =
-  /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell)\b/i;
+  /^(?:say|send|run command|print|go|walk|follow|jump|look|mine|break|use|attack|collect|pick up|hold|eat|drink|drop|open|close|take|put|buy|sell|place|fill|plant|harvest|sleep|wake|wear|equip|unequip|select|swap|move|toggle|activate|deactivate|turn|switch|press|push|pull|ring|craft|smelt|cook|rename|feed|breed|shear|milk|tame|ride|mount|dismount|kill|shoot|block with|left[- ]click|punch)\b/i;
 
 const skript = StreamLanguage.define({
   token(stream) {
@@ -93,6 +93,56 @@ const LINES: [string, string][] = [
   ["if it failed:", "When the last action didn't work"],
   ["exit loop", "Leave a loop early"],
   ["stop script", "End the whole script"],
+  ["on respawn:", "When the bot is back after dying"],
+  ["on pickup:", "When the bot picks something up"],
+  ["on private message:", "When someone whispers to the bot"],
+  ["on server message:", "When the server writes in the chat"],
+  ["on break of diamond ore:", "When someone breaks a block nearby"],
+  ["on place:", "When someone places a block nearby"],
+  ["on spawn of monster:", "When a mob appears"],
+  ["on death of zombie:", "When a mob dies nearby"],
+  ["on player coming within 10 blocks:", "When someone comes close"],
+  ["on player leaving 10 blocks:", "When someone goes away"],
+  ["on health change:", "When the bot's health changes"],
+  ["on hunger change:", "When the bot's food changes"],
+  ["on inventory change:", "When a slot changes"],
+  ["on tool break:", "When a tool is used up"],
+  ["on chest open:", "When a chest nearby is opened"],
+  ["on weather change:", "When it starts or stops raining"],
+  ["on arrive:", "When the bot gets where it goes"],
+  ["on world change:", "When the bot changes worlds"],
+  ["at 18:00:", "At a time of day"],
+  ["place torch on block below bot", "Place a block"],
+  ["fill 0, 64, 0 to 5, 65, 0 with cobblestone", "Place many blocks"],
+  ["use bone meal on nearest wheat", "Use an item on a block or mob"],
+  ["plant wheat seeds on nearest farmland", "Plant something"],
+  ["harvest all wheat within 20 blocks and replant", "Only what is fully grown"],
+  ["open nearest oak door", "Doors, trapdoors and gates"],
+  ["close nearest oak door", "Only if it is open"],
+  ["turn on nearest lever", "Only if it is off"],
+  ["sleep", "In the nearest bed"],
+  ["wake up", "Get out of bed"],
+  ["wear best armour", "Put on the strongest armour"],
+  ["wear diamond chestplate", "Put something on"],
+  ["take off everything", "Take off all armour"],
+  ["hold best weapon", "Take the strongest weapon in hand"],
+  ["hold best tool for stone", "Take the fastest tool in hand"],
+  ["hold shield in off hand", "Use the other hand"],
+  ["swap hands", "Swap both hands"],
+  ["select slot 0", "Hold a hotbar slot, 0 to 8"],
+  ["move slot 20 to slot 1", "Rearrange the inventory"],
+  ["craft 4 sticks", "Make items"],
+  ["smelt all raw iron", "Use a furnace nearby"],
+  ['rename diamond sword to "Sting"', "Use an anvil nearby"],
+  ["feed all cows within 10 blocks", "Breed or heal animals"],
+  ["shear nearest sheep", "Get wool"],
+  ["milk nearest cow", "Fill a bucket"],
+  ["tame nearest wolf", "Make it yours"],
+  ["ride nearest horse", "Get on"],
+  ["dismount", "Get off"],
+  ["kill nearest zombie", "Fight until it is dead"],
+  ["shoot nearest skeleton", "Use a bow"],
+  ["block with shield for 2 seconds", "Hold up a shield"],
 ];
 
 const VALUES: [string, string][] = [
@@ -116,6 +166,22 @@ const VALUES: [string, string][] = [
   ["event-world", "The world the bot is in"],
   ["loop-value", "The current thing in a loop"],
   ["trades of nearest villager", "What a villager offers"],
+  ["item in slot 0", "What is in a slot"],
+  ["amount of empty slots", "How much room there is"],
+  ["best weapon", "The strongest one it carries"],
+  ["best tool for ", "The fastest one it carries"],
+  ["durability of bot's held item", "How much use is left"],
+  ["enchantments of ", "Of an item"],
+  ["custom name of ", "Of an item or mob"],
+  ["armour points of bot", "0 to 20"],
+  ["bot's potion effects", "The effects it has"],
+  ["lines of nearest sign", "What a sign says"],
+  ["any ", "A group, such as any log or any food"],
+  ["event-block", "The block of the event"],
+  ["event-item", "The item of the event"],
+  ["event-entity", "The mob or player of the event"],
+  ["event-location", "Where it happened"],
+  ["attacker", "Who hurt the bot, inside on damage"],
 ];
 
 export function complete(context: CompletionContext): CompletionResult | null {

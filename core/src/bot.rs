@@ -31,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     auth,
-    script::{self, GameEvent, RunningScript},
+    script::{self, GameEvent, RunningScript, Watch, Watcher},
     store::Store,
     types::*,
 };
@@ -49,6 +49,7 @@ pub struct Session {
     pub client: Client,
     pub offers: watch::Receiver<Option<Arc<ClientboundMerchantOffers>>>,
     pub events: broadcast::Sender<GameEvent>,
+    pub watch: Arc<Watch>,
 }
 
 struct Connection {
@@ -313,13 +314,16 @@ impl Bot {
         let client = Client::start_client(opts).await;
         let (offers_tx, offers) = watch::channel(None);
         let (game, _) = broadcast::channel(256);
+        let watch = Arc::new(Watch::default());
         // Set before the bot is in the world so that every way out of this
         // function closes the connection.
         *self.session.lock() = Some(Session {
             client: client.clone(),
             offers,
             events: game.clone(),
+            watch: watch.clone(),
         });
+        let mut watcher = Watcher::new(watch, game.clone());
 
         let me = client.username();
         let mut online = false;
@@ -369,6 +373,7 @@ impl Bot {
                         let _ = game.send(GameEvent::Damage(health - now));
                     }
                     health = now;
+                    watcher.tick(&client);
                 }
                 Some(Event::AddPlayer(p)) if online && p.profile.name != me => {
                     let _ = game.send(GameEvent::PlayerJoin(p.profile.name));
@@ -377,6 +382,7 @@ impl Bot {
                     let _ = game.send(GameEvent::PlayerQuit(p.profile.name));
                 }
                 Some(Event::Chat(packet)) => {
+                    watcher.chat(&packet);
                     let (sender, message) = packet.split_sender_and_content();
                     self.log(LogKind::Chat, packet.message().to_string());
                     // Scripts hear players, not announcements, and not the bot
@@ -393,6 +399,7 @@ impl Bot {
                     let _ = game.send(GameEvent::Death);
                 }
                 Some(Event::Packet(packet)) => {
+                    watcher.packet(&client, &packet);
                     if let ClientboundGamePacket::MerchantOffers(p) = &*packet {
                         let _ = offers_tx.send(Some(Arc::new(p.clone())));
                     }

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::{groups, item::Stack};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entity {
     pub id: i32,
@@ -40,9 +42,14 @@ pub enum Value {
     Entity(Box<Entity>),
     Trade(Box<Trade>),
     List(Vec<Value>),
+    /// An item the bot can see, with all there is to know about it.
+    Stack(Box<Stack>),
 }
 
 fn plain(name: &str) -> String {
+    if let Some(group) = name.strip_prefix('#') {
+        return format!("any {}", plain(group));
+    }
     name.replace('_', " ")
 }
 
@@ -70,6 +77,7 @@ impl fmt::Display for Value {
             }
             Self::Kind(name) => f.write_str(&plain(name)),
             Self::Item(name, count) => write!(f, "{count} {}", plain(name)),
+            Self::Stack(s) => write!(f, "{} {}", s.count, plain(&s.name)),
             Self::Place([x, y, z]) => {
                 write!(f, "{}, {}, {}", number(*x), number(*y), number(*z))
             }
@@ -110,6 +118,7 @@ impl Value {
             Self::Number(n) | Self::Span(n) => Some(*n),
             Self::Text(t) => t.trim().parse().ok().filter(|n: &f64| n.is_finite()),
             Self::Item(_, n) => Some(f64::from(*n)),
+            Self::Stack(s) => Some(f64::from(s.count)),
             _ => None,
         }
     }
@@ -126,6 +135,7 @@ impl Value {
     pub fn kind(&self) -> Option<&str> {
         match self {
             Self::Kind(name) | Self::Item(name, _) | Self::Block { name, .. } => Some(name),
+            Self::Stack(s) => Some(&s.name),
             Self::Entity(e) => Some(e.item.as_ref().map_or(&e.kind, |(item, _)| item)),
             _ => None,
         }
@@ -156,11 +166,14 @@ impl Value {
             (Self::Entity(a), Self::Entity(b)) => a.id == b.id,
             (Self::Block { pos: a, .. }, Self::Block { pos: b, .. }) => a == b,
             (Self::Entity(e), Self::Kind(k)) | (Self::Kind(k), Self::Entity(e)) => {
-                e.kind == *k || e.item.as_ref().is_some_and(|(item, _)| item == k)
+                e.kind == *k
+                    || e.item
+                        .as_ref()
+                        .is_some_and(|(item, _)| groups::fits(item, k))
             }
-            (Self::Kind(k), v) | (v, Self::Kind(k)) if v.kind().is_some() => {
-                v.kind() == Some(k.as_str())
-            }
+            (Self::Kind(k), v) | (v, Self::Kind(k)) if v.kind().is_some() => v
+                .kind()
+                .is_some_and(|kind| groups::fits(kind, k) || groups::fits(k, kind)),
             (Self::Text(t), v) | (v, Self::Text(t)) => {
                 v.is_set() && v.to_string().to_lowercase() == t.to_lowercase()
             }

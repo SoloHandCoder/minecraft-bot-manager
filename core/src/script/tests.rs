@@ -10,6 +10,9 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 use crate::script::{Outcome, run};
 
+#[path = "act_tests.rs"]
+mod act_tests;
+
 /// A small made-up world that writes down what a script does in it.
 #[derive(Default)]
 struct Fake {
@@ -17,6 +20,7 @@ struct Fake {
     events: RefCell<VecDeque<GameEvent>>,
     health: Cell<f64>,
     chest: RefCell<Option<Vec<(String, i32)>>>,
+    act: act_tests::FakeAct,
 }
 
 impl Fake {
@@ -97,6 +101,9 @@ impl Body for Fake {
         true
     }
     fn block_at(&self, pos: [i32; 3]) -> Option<String> {
+        if let Some(name) = self.act.blocks.borrow().get(&pos) {
+            return Some(name.clone());
+        }
         Some(if pos[1] < 64 { "stone" } else { "air" }.into())
     }
     fn find_blocks(&self, name: &str, range: f64, limit: usize) -> Vec<[i32; 3]> {

@@ -6,6 +6,7 @@ use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
+    sync::Arc,
     time::Duration,
 };
 
@@ -13,10 +14,17 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use tokio::time::{sleep, timeout};
 
 use super::{
+    act_ast::*,
     ast::*,
+    groups,
+    item::Stack,
     names,
     value::{Entity, Trade, Value},
 };
+
+#[path = "act_run.rs"]
+mod act_run;
+pub use act_run::{ActBody, Deed, Happening, Pick};
 
 /// Why something in the game couldn't be done, in words for the script writer.
 pub type Did<T = ()> = Result<T, String>;
@@ -29,6 +37,7 @@ pub enum GameEvent {
     Damage(f32),
     PlayerJoin(String),
     PlayerQuit(String),
+    Act(Arc<Happening>),
 }
 
 pub enum Wanted<'a> {
@@ -47,7 +56,7 @@ pub struct Walk {
 
 /// What a script can do with a bot.
 #[allow(async_fn_in_trait)] // Scripts run on one thread, so `Send` isn't needed.
-pub trait Body {
+pub trait Body: ActBody {
     fn log(&self, text: String);
     /// The next thing that happens, or `None` once the bot has left.
     async fn next_event(&self) -> Option<GameEvent>;
@@ -174,6 +183,10 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
     };
     let mut running: FuturesUnordered<Later<bool>> = FuturesUnordered::new();
     let mut waits_for_events = false;
+    body.listen(program.triggers.iter().fold(0, |all, t| match t.event {
+        Event::Act(event) => all | event.bit(),
+        _ => all,
+    }));
     for trigger in &program.triggers {
         match trigger.event {
             Event::Start => running.push(Box::pin(run.trigger(trigger, None))),
@@ -185,6 +198,9 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
                     sleep(Duration::from_secs_f64(seconds)).await;
                 }
             })),
+            Event::Act(event) if event.is_checked_for() => {
+                running.push(Box::pin(run.look_out(trigger, event)));
+            }
             _ => waits_for_events = true,
         }
     }
@@ -198,7 +214,7 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
             event = body.next_event(), if waits_for_events => {
                 let Some(event) = event else { return };
                 for trigger in &program.triggers {
-                    if matches(trigger.event, &event) && running.len() < BUSY_LIMIT {
+                    if matches(trigger, &event) && running.len() < BUSY_LIMIT {
                         running.push(Box::pin(run.trigger(trigger, Some(event.clone()))));
                     }
                 }
@@ -208,7 +224,11 @@ pub async fn run<B: Body>(program: &Program, body: &B) {
     }
 }
 
-fn matches(wanted: Event, event: &GameEvent) -> bool {
+fn matches(trigger: &Trigger, event: &GameEvent) -> bool {
+    let wanted = trigger.event;
+    if let (Event::Act(wanted), GameEvent::Act(event)) = (wanted, event) {
+        return event.is(wanted, &trigger.about);
+    }
     matches!(
         (wanted, event),
         (Event::Chat, GameEvent::Chat { .. })
@@ -263,6 +283,7 @@ fn item_name(value: &Value) -> Did<String> {
 fn item_count(value: &Value) -> i32 {
     match value {
         Value::Item(_, n) => (*n).max(0),
+        Value::Stack(s) => s.count,
         _ => 1,
     }
 }
@@ -479,7 +500,9 @@ impl<'p, B: Body> Run<'p, B> {
                     dig: *dig,
                     limit,
                 };
-                body.go_to(&target, walk).await
+                body.go_to(&target, walk).await?;
+                self.arrived();
+                Ok(())
             }
             S::Follow {
                 target,
@@ -529,8 +552,13 @@ impl<'p, B: Body> Run<'p, B> {
                 self.collect(range).await
             }
             S::Hold(item) => {
-                let item = item_name(&self.eval(item, frame).await?)?;
-                body.hold(&item).await
+                let item = self.eval(item, frame).await?;
+                if let Value::Stack(stack) = &item
+                    && stack.slot.is_some()
+                {
+                    return body.perform(Deed::Hold(Pick::new(&item)?)).await;
+                }
+                body.hold(&item_name(&item)?).await
             }
             S::Eat(item) => {
                 let item = item_name(&self.eval(item, frame).await?)?;
@@ -539,6 +567,11 @@ impl<'p, B: Body> Run<'p, B> {
             }
             S::UseHeld => body.use_held(Duration::from_millis(200)).await,
             S::Drop(what) => {
+                if let Amount::Some(item) = what
+                    && let Some(slot) = self.own_slot(&self.eval(item, frame).await?)
+                {
+                    return body.perform(Deed::DropSlot(slot)).await;
+                }
                 let (item, count) = self.amount(what, frame).await?;
                 let dropped = body
                     .drop(item.as_deref(), count.unwrap_or(i32::MAX))
@@ -547,6 +580,15 @@ impl<'p, B: Body> Run<'p, B> {
             }
             S::Open(target) => {
                 let target = self.eval(target, frame).await?;
+                if act_run::opens_by_hand(&target) {
+                    let pos = block_pos(&target)?;
+                    return body
+                        .perform(Deed::Switch {
+                            pos,
+                            on: Some(true),
+                        })
+                        .await;
+                }
                 body.open(block_pos(&target)?).await
             }
             S::CloseChest => {
@@ -570,6 +612,7 @@ impl<'p, B: Body> Run<'p, B> {
                 self.trade(what, from, true, max_price, frame).await
             }
             S::Sell { what, to } => self.trade(what, to, false, None, frame).await,
+            S::Act(effect) => self.act_ours(effect, frame).await,
             _ => unreachable!("handled by `line`"),
         }
     }
@@ -941,7 +984,7 @@ impl<'p, B: Body> Run<'p, B> {
             Expr::Size(list) => {
                 Value::Number(self.eval(list, frame).await?.into_list().len() as f64)
             }
-            Expr::ChestItems => items(body.chest_items()?),
+            Expr::ChestItems => stacks(body.chest_slots()?.into_iter().flatten()),
             Expr::Trades(villager) => {
                 let villager = self.entity(villager, frame).await?;
                 let trades = body.trades(&villager).await?;
@@ -965,6 +1008,7 @@ impl<'p, B: Body> Run<'p, B> {
                 }
                 self.call(name, values, frame).await?
             }
+            Expr::Act(ours) => self.act_value(ours, frame).await?,
         })
     }
 
@@ -1034,7 +1078,12 @@ impl<'p, B: Body> Run<'p, B> {
                 .into_iter()
                 .map(|pos| Value::Block {
                     pos,
-                    name: name.to_owned(),
+                    // A group has blocks of several kinds.
+                    name: name
+                        .starts_with('#')
+                        .then(|| self.body.block_at(pos))
+                        .flatten()
+                        .unwrap_or_else(|| name.to_owned()),
                 })
                 .collect()
         };
@@ -1102,10 +1151,9 @@ impl<'p, B: Body> Run<'p, B> {
             Prop::Z => axis(2),
             Prop::Name => Value::Text(body.username()),
             Prop::World => body.world().map_or(Value::None, Value::Text),
-            Prop::Inventory => items(body.inventory()),
-            Prop::HeldItem => body
-                .held_item()
-                .map_or(Value::None, |(name, n)| Value::Item(name, n)),
+            Prop::Inventory => stacks(body.stacks()),
+            Prop::HeldItem => stack(body.worn(None, Gear::Hand)),
+            Prop::Act(prop) => return Ok(self.ours_of_bot(prop)),
             _ => return Err("the bot doesn't have that".into()),
         })
     }
@@ -1120,8 +1168,11 @@ impl<'p, B: Body> Run<'p, B> {
             (Prop::Y, _) => axis(1),
             (Prop::Z, _) => axis(2),
             (Prop::Name, Value::Entity(_) | Value::Text(_)) => Some(Value::Text(of.to_string())),
+            (Prop::Act(prop), _) => Some(self.ours_of(prop, &of)),
+            (Prop::HeldItem, _) => Some(self.ours_of(ActProp::Worn(Gear::Hand), &of)),
             (Prop::Name | Prop::Type, _) => of.kind().map(|k| Value::Kind(k.to_owned())),
             (Prop::Amount, Value::Item(_, n)) => Some(Value::Number((*n).into())),
+            (Prop::Amount, Value::Stack(s)) => Some(Value::Number(s.count.into())),
             (Prop::Amount, Value::Entity(e)) => {
                 e.item.as_ref().map(|(_, n)| Value::Number((*n).into()))
             }
@@ -1164,7 +1215,8 @@ impl<'p, B: Body> Run<'p, B> {
                 Cond::HasRoom => body.has_room(),
                 Cond::Holding(item) => {
                     let item = item_name(&self.eval(item, frame).await?)?;
-                    body.held_item().is_some_and(|(held, _)| held == item)
+                    body.held_item()
+                        .is_some_and(|(held, _)| groups::fits(&held, &item))
                 }
                 Cond::Alive(value) => match self.target(value, frame).await {
                     Ok(Value::Entity(e)) => {
@@ -1201,6 +1253,7 @@ impl<'p, B: Body> Run<'p, B> {
                     }
                     false
                 }
+                Cond::Act(ours) => self.act_cond(ours, frame).await?,
             })
         })
     }
@@ -1260,13 +1313,17 @@ fn math(a: &Value, op: char, b: &Value) -> Did<Value> {
 fn count(items: &[(String, i32)], name: &str) -> i32 {
     items
         .iter()
-        .filter(|(n, _)| n == name)
+        .filter(|(n, _)| groups::fits(n, name))
         .map(|(_, c)| c)
         .sum()
 }
 
-fn items(list: Vec<(String, i32)>) -> Value {
-    Value::List(list.into_iter().map(|(n, c)| Value::Item(n, c)).collect())
+fn stack(item: Option<Stack>) -> Value {
+    item.map_or(Value::None, |s| Value::Stack(Box::new(s)))
+}
+
+fn stacks(list: impl IntoIterator<Item = Stack>) -> Value {
+    Value::List(list.into_iter().map(|s| stack(Some(s))).collect())
 }
 
 /// An action that got less than was asked for has failed.

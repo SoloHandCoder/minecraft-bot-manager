@@ -1,4 +1,7 @@
-use super::value::Value;
+use super::{
+    act_ast::{ActCond, ActEffect, ActEvent, ActExpr, ActProp},
+    value::Value,
+};
 
 #[derive(Debug, Default)]
 pub struct Program {
@@ -9,6 +12,8 @@ pub struct Program {
 #[derive(Debug)]
 pub struct Trigger {
     pub event: Event,
+    /// What the event is limited to, such as `diamond_ore`. Empty for anything.
+    pub about: Vec<String>,
     pub body: Vec<Line>,
 }
 
@@ -22,6 +27,7 @@ pub enum Event {
     PlayerQuit,
     /// In seconds.
     Every(f64),
+    Act(ActEvent),
 }
 
 #[derive(Debug)]
@@ -99,6 +105,7 @@ pub enum Statement {
         what: Amount,
         to: Expr,
     },
+    Act(Box<ActEffect>),
 }
 
 #[derive(Debug)]
@@ -156,6 +163,7 @@ pub enum Expr {
     FailureReason,
     Prop(Prop, Box<Expr>),
     Call(String, Vec<Expr>),
+    Act(ActExpr),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -188,6 +196,7 @@ pub enum Prop {
     Length,
     Lowercase,
     Uppercase,
+    Act(ActProp),
 }
 
 #[derive(Debug)]
@@ -229,4 +238,5 @@ pub enum Cond {
     Not(Box<Cond>),
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
+    Act(ActCond),
 }

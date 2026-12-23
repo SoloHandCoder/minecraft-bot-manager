@@ -10,6 +10,9 @@ use super::{
     value::Value,
 };
 
+#[path = "act_syntax.rs"]
+mod act_syntax;
+
 type Parsed<T> = Result<T, String>;
 
 const TOO_DEEP: usize = 40;
@@ -42,11 +45,11 @@ pub fn parse(source: &str) -> Result<Program, String> {
             let body = parser.body(&block.children)?;
             parser.in_function = false;
             program.functions.push(Function { name, params, body });
-        } else if let Some(event) = event(&block.tokens).map_err(|e| block.error(e))? {
+        } else if let Some((event, about)) = event(block).map_err(|e| block.error(e))? {
             block.need_body()?;
             parser.event = Some(event);
             let body = parser.body(&block.children)?;
-            program.triggers.push(Trigger { event, body });
+            program.triggers.push(Trigger { event, about, body });
         } else {
             start.push(block);
         }
@@ -59,6 +62,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
             0,
             Trigger {
                 event: Event::Start,
+                about: vec![],
                 body,
             },
         );
@@ -213,7 +217,16 @@ fn nest(lines: &[RawLine], mut at: usize, depth: usize) -> Parsed<(Vec<Block>, u
     Ok((blocks, at))
 }
 
-fn event(tokens: &[Token]) -> Parsed<Option<Event>> {
+fn event(block: &Block) -> Parsed<Option<(Event, Vec<String>)>> {
+    if block.opens
+        && let Some(found) = act_syntax::event(&block.tokens)?
+    {
+        return Ok(Some(found));
+    }
+    Ok(basic_event(&block.tokens)?.map(|event| (event, vec![])))
+}
+
+fn basic_event(tokens: &[Token]) -> Parsed<Option<Event>> {
     let mut line = Phrase::new(tokens);
     if line.word("every") {
         let span = line.fixed_span()?;
@@ -229,7 +242,7 @@ fn event(tokens: &[Token]) -> Parsed<Option<Event>> {
     const EVENTS: &[(&[&str], Event)] = &[
         (&["start", "script start", "run", "load"], Event::Start),
         (&["chat", "chat message", "message"], Event::Chat),
-        (&["death", "bot death", "respawn"], Event::Death),
+        (&["death", "bot death"], Event::Death),
         (&["damage", "bot damage"], Event::Damage),
         (&["join", "player join"], Event::PlayerJoin),
         (
@@ -544,6 +557,9 @@ impl Scope {
 
     fn effect(&mut self, line: &mut Phrase) -> Parsed<Option<Statement>> {
         use Statement as S;
+        if let Some(ours) = self.act_effect(line)? {
+            return Ok(Some(ours));
+        }
         if let Some(Token::Word(word)) = line.peek()
             && line.tokens.get(line.at + 1) == Some(&Token::Sign("("))
             && self.functions.contains_key(&word.to_lowercase())
@@ -1013,7 +1029,9 @@ impl Scope {
             }
             Token::Sign(_) => return Err(format!("didn't expect {}", line.rest())),
             Token::Word(word) => {
-                if line.tokens.get(line.at + 1) == Some(&Token::Sign("(")) {
+                let slot =
+                    word.eq_ignore_ascii_case("slot") && !self.functions.contains_key("slot");
+                if line.tokens.get(line.at + 1) == Some(&Token::Sign("(")) && !slot {
                     line.at += 2;
                     return self.call(&word.to_lowercase(), line);
                 }
@@ -1080,6 +1098,9 @@ impl Scope {
 
     fn phrase(&mut self, line: &mut Phrase) -> Parsed<Expr> {
         let boxed = Box::new;
+        if let Some(ours) = self.act_expr(line)? {
+            return Ok(ours);
+        }
         for (word, value) in [("true", true), ("false", false)] {
             if line.word(word) {
                 return Ok(Expr::Const(Value::Bool(value)));
@@ -1192,6 +1213,12 @@ impl Scope {
     }
 
     fn event_value(&mut self, line: &mut Phrase) -> Parsed<Option<Expr>> {
+        if is_word(line, 0, "damage") && is_word(line, 1, "value") {
+            return Ok(None); // Of an item.
+        }
+        if let Some(ours) = self.act_event_value(line)? {
+            return Ok(Some(ours));
+        }
         let start = line.at;
         let (value, events, name): (_, &[Event], _) = if line.one_of(&["message", "event-message"])
         {
@@ -1375,6 +1402,9 @@ impl Scope {
                 if !matches!(left, Expr::Bot) {
                     return Err("only bot can have things here".into());
                 }
+                if let Some(ours) = self.act_has(line)? {
+                    return Ok(not(negate, ours));
+                }
                 if line.one_of(&["room", "space", "any room", "any space"]) {
                     return Ok(not(negate, Cond::HasRoom));
                 }
@@ -1401,6 +1431,10 @@ impl Scope {
         } else {
             return Ok(Cond::Truthy(left));
         };
+        let left = match self.act_is(left, line)? {
+            Ok(ours) => return Ok(not(negate, ours)),
+            Err(left) => left,
+        };
         if line.word("set") {
             return Ok(not(negate, Cond::IsSet(left)));
         }
@@ -1412,12 +1446,6 @@ impl Scope {
         }
         if line.word("empty") {
             return Ok(not(!negate, Cond::IsSet(left)));
-        }
-        if line.word("holding") {
-            if !matches!(left, Expr::Bot) {
-                return Err("only bot can be checked for what it is holding".into());
-            }
-            return Ok(not(negate, Cond::Holding(self.expr(line)?)));
         }
         if line.word("within") {
             let range = self.blocks(line)?;
@@ -1501,6 +1529,9 @@ fn is_word(line: &Phrase, offset: isize, wanted: &str) -> bool {
 }
 
 fn prop(line: &mut Phrase) -> Option<Prop> {
+    if let Some(ours) = act_syntax::prop(line) {
+        return Some(ours);
+    }
     const PROPS: &[(&[&str], Prop)] = &[
         (&["health"], Prop::Health),
         (&["food level", "food", "hunger"], Prop::Food),
@@ -1546,7 +1577,10 @@ fn labels(list: &Expr) -> HashSet<String> {
         // Could hold anything, so any name will do.
         _ => vec!["anything"],
     };
-    words.into_iter().map(|w| w.replace('_', "-")).collect()
+    words
+        .into_iter()
+        .map(|w| w.trim_start_matches('#').replace('_', "-"))
+        .collect()
 }
 
 #[cfg(test)]

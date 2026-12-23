@@ -2,6 +2,7 @@
 
 use std::str::FromStr;
 
+use super::groups;
 use azalea::registry::builtin::{BlockKind, EntityKind, ItemKind, VillagerProfession};
 
 /// The longest name in the game has seven words.
@@ -49,10 +50,10 @@ pub fn is_monster(kind: &str) -> bool {
 }
 
 pub fn is_block(name: &str) -> bool {
-    BlockKind::from_str(name).is_ok()
+    BlockKind::from_str(name).is_ok() || (name.starts_with('#') && !groups::blocks(name).is_empty())
 }
 pub fn is_item(name: &str) -> bool {
-    ItemKind::from_str(name).is_ok()
+    ItemKind::from_str(name).is_ok() || (name.starts_with('#') && !groups::items(name).is_empty())
 }
 pub fn is_entity(name: &str) -> bool {
     EntityKind::from_str(name).is_ok()
@@ -104,7 +105,10 @@ fn singular(name: &str, known: &impl Fn(&str) -> bool) -> Option<String> {
     }
     // "carrot" is an item, but only "carrots" is a block.
     tries.push(format!("{name}s"));
-    tries.into_iter().find(|t| known(t))
+    tries
+        .into_iter()
+        .find(|t| known(t))
+        .or_else(|| groups::find(name).filter(|t| known(t)))
 }
 
 #[cfg(test)]

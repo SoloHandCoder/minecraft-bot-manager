@@ -39,8 +39,15 @@ The editor points out mistakes and their line as you type.
 | `on chat:` | When another player sends a message. Has `event-message` and `event-player` |
 | `on player join:` | When someone joins the server. Has `event-player` |
 | `on player quit:` | When someone leaves the server. Has `event-player` |
-| `on damage:` | When the bot loses health. Has `event-damage` |
-| `on death:` | When the bot has died |
+| `on damage:` | When the bot loses health. Has `event-damage` and `attacker` |
+| `on death:`, `on respawn:` | When the bot has died, and when it is back |
+| `on break of diamond ore:`, `on place:` | When someone breaks or places a block nearby. Has `event-block` |
+| `on pickup of diamond:` | When the bot picks something up. Has `event-item` |
+| `on spawn of monster:`, `on death of zombie:` | When a mob appears or dies nearby. Has `event-entity` |
+| `on player coming within 10 blocks:` | Also `leaving 10 blocks`, and any mob. Has `event-entity` |
+| `on private message:`, `on server message:` | Has `event-message` |
+| `on health change:`, `on hunger change:` | Has `event-health` or `event-food`, and `event-change` |
+| `on weather change:`, `at 18:00:` | |
 
 These can also be written without `event-`. Every event has `event-world` too.
 The [documentation](https://solohandcoder.github.io/minecraft-bot-manager/documentation.html)
@@ -50,8 +57,8 @@ Lines outside any event run at the start, so a short script doesn't need
 `on start:`.
 
 A script ends when it has nothing left to do, at `stop script`, when you press
-**Stop**, or when the bot disconnects. One with `every` or a chat, join, quit,
-damage or death event keeps running.
+**Stop**, or when the bot disconnects. One with `every`, `at` or an event other
+than `on start` keeps running.
 
 ## If, else and conditions
 
@@ -157,6 +164,16 @@ The bot walks up to things by itself.
 | `mine block below bot` | Also `block above`, and `block at 1, 2, 3` |
 | `use nearest lever` | Right-clicks a block or mob |
 | `attack nearest monster within 8 blocks` | Hits it once |
+| `kill nearest zombie` | Hits it until it is dead |
+| `shoot nearest skeleton` | One arrow from a bow |
+| `place torch on block below bot` | Also `at`, `below` and `against` |
+| `fill 0, 64, 0 to 5, 65, 0 with cobblestone` | Up to 512 blocks |
+| `use bone meal on nearest wheat` | Any item on any block or mob |
+| `harvest all wheat within 20 blocks and replant` | Only what is fully grown |
+| `open nearest oak door`, `close nearest oak door`, `turn on nearest lever` | Only if it isn't already |
+| `sleep`, `wake up` | In the nearest bed |
+| `feed all cows within 10 blocks`, `shear nearest sheep`, `milk nearest cow` | |
+| `tame nearest wolf`, `ride nearest horse`, `dismount` | |
 
 ### Talking
 
@@ -172,7 +189,11 @@ The bot walks up to things by itself.
 | Line | What it does |
 | --- | --- |
 | `collect items within 16 blocks` | Walks to dropped items to pick them up |
-| `hold diamond pickaxe` | |
+| `hold diamond pickaxe` | Also `hold best weapon` and `hold best tool for stone` |
+| `wear best armour`, `wear iron helmet`, `take off everything` | |
+| `hold shield in off hand`, `swap hands` | |
+| `select slot 0`, `move slot 20 to slot 1`, `drop slot 5` | Slots 0 to 8 are the hotbar |
+| `craft 4 sticks`, `smelt all raw iron` | Uses a crafting table or furnace within 32 blocks |
 | `eat bread` | Holds it and eats. `drink` works too |
 | `use held item` | Right-clicks with it |
 | `drop 5 dirt`, `drop all dirt`, `drop everything` | |
@@ -227,6 +248,13 @@ Bots only see the part of the world the server has sent them.
 | `distance to nearest cow`, `distance between {a} and {b}` | In blocks |
 | `random integer between 1 and 6`, `random element of {list::*}` | |
 | `uppercase of message`, `lowercase of message`, `length of message` | |
+
+Name a whole group with `any`: `any log`, `any ore`, `any food`, `any sword`.
+
+An item knows its `durability`, `enchantments`, `custom name`, `lore` and `slot`, as in
+`durability of bot's held item`. Mobs and players know their `helmet`, `held item`,
+`custom name` and `owner`. Check them with `is a baby`, `is tamed`, `is on fire`,
+`is wearing any helmet` and more.
 
 Sums use `+`, `-`, `*`, `/` and `^`, with brackets. There are also `round(x)`,
 `floor(x)`, `ceil(x)`, `abs(x)`, `sqrt(x)`, `min(a, b)`, `max(a, b)`, `mod(a, b)` and

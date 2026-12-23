@@ -3,12 +3,16 @@
 //! Each script runs on its own thread, so one that never pauses can't freeze
 //! the bot it controls, and can always be stopped.
 
+mod act_ast;
 mod ast;
+mod groups;
 mod interp;
+mod item;
 mod lexer;
 mod names;
 mod parser;
 mod value;
+mod watch;
 mod world;
 
 use std::{sync::Arc, thread};
@@ -16,6 +20,7 @@ use std::{sync::Arc, thread};
 use tokio_util::sync::CancellationToken;
 
 pub use interp::GameEvent;
+pub use watch::{Watch, Watcher};
 
 use crate::bot::Session;
 

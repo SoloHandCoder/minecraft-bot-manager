@@ -31,8 +31,8 @@ use tokio::{
 };
 
 use super::{
-    Print,
-    interp::{Body, Did, GameEvent, Walk, Wanted},
+    Print, groups,
+    interp::{Body, Did, GameEvent, Pick, Walk, Wanted},
     names,
     value::{Entity, Trade, Value},
 };
@@ -40,6 +40,10 @@ use crate::{
     bot::{Session, inventory, short},
     trade::{self, Trading},
 };
+
+#[path = "world_act.rs"]
+mod world_act;
+pub(super) use world_act::{find, own_gear, slots};
 
 const TICK: Duration = Duration::from_millis(50);
 /// How close to get to a block to use it. The game allows 4.5, but from there a
@@ -87,7 +91,35 @@ fn block([x, y, z]: [i32; 3]) -> BlockPos {
 }
 
 fn item_kind(name: &str) -> Did<ItemKind> {
+    if let Some(group) = name.strip_prefix('#') {
+        return Err(format!("say which {} exactly", group.replace('_', " ")));
+    }
     ItemKind::from_str(name).map_err(|_| format!("there is no item called {name}"))
+}
+
+pub(super) fn describe(client: &Client, entity: EcsEntity) -> Option<Entity> {
+    let e = client.entity_ref_for(entity);
+    // It may have left since we looked.
+    let (Ok(id), Ok(pos), Ok(kind)) = (e.minecraft_id(), e.position(), e.kind()) else {
+        return None;
+    };
+    let name = e
+        .get_component::<GameProfileComponent>()
+        .map(|p| p.name.clone());
+    let profession = e
+        .get_component::<VillagerVillagerData>()
+        .map(|v| short(&v.profession.to_string()));
+    let item = e
+        .get_component::<ItemItem>()
+        .map(|i| (short(&i.kind().to_string()), i.count()));
+    Some(Entity {
+        id: id.0,
+        kind: short(&kind.to_string()),
+        name,
+        profession,
+        item,
+        pos: [pos.x, pos.y, pos.z],
+    })
 }
 
 impl BotBody {
@@ -106,28 +138,7 @@ impl BotBody {
     }
 
     fn describe(&self, entity: EcsEntity) -> Option<Entity> {
-        let e = self.client().entity_ref_for(entity);
-        // It may have left since we looked.
-        let (Ok(id), Ok(pos), Ok(kind)) = (e.minecraft_id(), e.position(), e.kind()) else {
-            return None;
-        };
-        let name = e
-            .get_component::<GameProfileComponent>()
-            .map(|p| p.name.clone());
-        let profession = e
-            .get_component::<VillagerVillagerData>()
-            .map(|v| short(&v.profession.to_string()));
-        let item = e
-            .get_component::<ItemItem>()
-            .map(|i| (short(&i.kind().to_string()), i.count()));
-        Some(Entity {
-            id: id.0,
-            kind: short(&kind.to_string()),
-            name,
-            profession,
-            item,
-            pos: [pos.x, pos.y, pos.z],
-        })
+        describe(self.client(), entity)
     }
 
     fn entities(&self, range: f64, keep: impl Fn(&Entity) -> bool) -> Vec<Entity> {
@@ -319,8 +330,8 @@ impl Body for BotBody {
 
     fn find_blocks(&self, name: &str, range: f64, limit: usize) -> Vec<[i32; 3]> {
         let client = self.client();
-        let (Ok(kind), Ok(here), Ok(world)) =
-            (BlockKind::from_str(name), client.position(), client.world())
+        let kinds = groups::blocks(name);
+        let (false, Ok(here), Ok(world)) = (kinds.is_empty(), client.position(), client.world())
         else {
             return vec![];
         };
@@ -330,7 +341,7 @@ impl Body for BotBody {
         // to √3 times the straight distance.
         let steps = (range * 1.8).ceil() as u32;
         let mut found: Vec<BlockPos> = world
-            .find_blocks(from, BlockStates::from(kind))
+            .find_blocks(from, BlockStates::from_iter(kinds))
             .take_while(|pos| (*pos - from).length_manhattan() <= steps)
             .filter(|pos| pos.center().distance_to(here) <= range)
             // Enough to sort properly without collecting every stone in sight.
@@ -353,7 +364,10 @@ impl Body for BotBody {
             Wanted::Villager(None) => e.kind == "villager",
             Wanted::Villager(job) => e.profession.as_deref() == job,
             Wanted::Dropped(None) => e.item.is_some(),
-            Wanted::Dropped(Some(name)) => e.item.as_ref().is_some_and(|(item, _)| item == name),
+            Wanted::Dropped(Some(name)) => e
+                .item
+                .as_ref()
+                .is_some_and(|(item, _)| groups::fits(item, name)),
         })
     }
 
@@ -499,6 +513,7 @@ impl Body for BotBody {
         if BlockKind::from(state()) == BlockKind::from(before) {
             return Err("the block didn't break".into());
         }
+        self.broke(pos, before.into());
         Ok(())
     }
 
@@ -549,12 +564,7 @@ impl Body for BotBody {
     }
 
     async fn hold(&self, item: &str) -> Did {
-        let kind = item_kind(item)?;
-        self.client()
-            .hold(kind)
-            .map_err(|_| format!("the bot has no {}", item.replace('_', " ")))?;
-        sleep(TICK * 2).await;
-        Ok(())
+        self.take_in_hand(&Pick::of(item)).await
     }
 
     async fn use_held(&self, time: Duration) -> Did {
@@ -564,7 +574,7 @@ impl Body for BotBody {
     }
 
     async fn drop(&self, item: Option<&str>, count: i32) -> Did<i32> {
-        let kind = item.map(item_kind).transpose()?;
+        let kinds = item.map(groups::items);
         // Throwing goes through the bot's own inventory screen.
         self.close().await;
         let screen = self.client().get_container().map_err(text)?;
@@ -572,7 +582,8 @@ impl Body for BotBody {
         let mut dropped = 0;
         for slot in screen.player_slots().map_err(text)? {
             let stack = slot.item().map_err(text)?;
-            let wanted = stack.is_present() && kind.is_none_or(|k| stack.kind() == k);
+            let wanted =
+                stack.is_present() && kinds.as_ref().is_none_or(|k| k.contains(&stack.kind()));
             if !wanted || left <= 0 {
                 continue;
             }
@@ -632,9 +643,7 @@ impl Body for BotBody {
 
     async fn move_items(&self, item: Option<&str>, count: i32, taking: bool) -> Did<i32> {
         let screen = self.screen()?;
-        if let Some(item) = item {
-            return move_items(&screen, item_kind(item)?, count, taking).await;
-        }
+        let wanted = item.map(groups::items);
         let mut kinds = Vec::new();
         let slots = if taking {
             screen.contents()
@@ -643,13 +652,16 @@ impl Body for BotBody {
         };
         for slot in slots.map_err(text)? {
             let stack = slot.item().map_err(text)?;
-            if stack.is_present() && !kinds.contains(&stack.kind()) {
+            if stack.is_present()
+                && !kinds.contains(&stack.kind())
+                && wanted.as_ref().is_none_or(|w| w.contains(&stack.kind()))
+            {
                 kinds.push(stack.kind());
             }
         }
         let mut moved = 0;
         for kind in kinds {
-            moved += move_items(&screen, kind, i32::MAX, taking).await?;
+            moved += move_items(&screen, kind, count - moved, taking).await?;
         }
         Ok(moved)
     }
