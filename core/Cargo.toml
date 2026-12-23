@@ -7,6 +7,8 @@ publish = false
 [dependencies]
 # Pinned: Azalea's API changes with nearly every Minecraft release.
 azalea = { git = "https://github.com/azalea-rs/azalea", rev = "2eb043fc973200e4bc363c03a0d5c30958bc65b0", default-features = false, features = ["packet-event", "online-mode"] }
+# For its derives, and always the version that Azalea uses.
+bevy_ecs = { version = "0.20.1", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
 rand = "0.10"
@@ -17,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
 
@@ -25,4 +27,5 @@ uuid = { version = "1", features = ["v4"] }
 win32job = "2"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"

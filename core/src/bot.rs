@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     MINECRAFT_VERSION, auth,
     script::{self, GameEvent, Roster, RunningScript, Said, Setting, Watch, Watcher, Who},
+    sign_in,
     store::Store,
     surroundings::Surroundings,
     translator::{Translator, Translators, is_known},
@@ -341,11 +342,6 @@ impl Bot {
             Err(e) => return End::Failed(e.to_string()),
         };
         let translate = version != MINECRAFT_VERSION;
-        if translate && matches!(config.login, Login::Microsoft { .. }) {
-            return End::Failed(format!(
-                "Bots with a Microsoft account can only join {MINECRAFT_VERSION} servers for now."
-            ));
-        }
 
         let account = match &config.login {
             Login::Offline { username } => Account::offline(username),
@@ -365,6 +361,7 @@ impl Bot {
             },
         };
 
+        let mut line = None;
         if translate {
             let bot = self.clone();
             let say = move |text: &str| bot.log(LogKind::Info, text);
@@ -379,16 +376,23 @@ impl Bot {
             let Ok(server) = ServerAddr::try_from(config.server.as_str()) else {
                 return End::Failed(format!("{} isn't an address.", config.server));
             };
-            address = running.address_of(&server, &version);
+            match running.connect(&server, &version).await {
+                Ok((to, own)) => {
+                    address = to;
+                    line = Some(own);
+                }
+                Err(e) => return lost(format!("Couldn't connect to ViaProxy: {e}")),
+            }
             *translator = Some(running);
         }
 
         let (events_tx, mut events) = mpsc::unbounded_channel();
-        let opts = StartClientOpts::new(account, address, Some(events_tx));
+        let opts = StartClientOpts::new(account.clone(), address, Some(events_tx));
         // We reconnect ourselves, so that it can be stopped and shown.
         opts.ecs_lock
             .write()
             .remove_resource::<AutoReconnectDelay>();
+        let sign_in = line.map(|line| sign_in::install(&mut opts.ecs_lock.write(), account, line));
         let client = Client::start_client(opts).await;
         let (offers_tx, offers) = watch::channel(None);
         let (game, _) = broadcast::channel(256);
@@ -428,6 +432,9 @@ impl Bot {
                     return End::Lost { reason: reason.into(), was_online: online };
                 }
                 _ = refresh.tick() => {
+                    if let Some(problem) = sign_in.as_ref().and_then(|p| p.lock().take()) {
+                        return lost(problem);
+                    }
                     if online {
                         self.refresh(&client);
                     } else if has_no_connection(&client) {
@@ -508,6 +515,11 @@ impl Bot {
                     let reason = reason.map(|r| r.to_string()).filter(|r| !r.is_empty());
                     return End::Lost {
                         reason: match reason {
+                            _ if let Some(problem) =
+                                sign_in.as_ref().and_then(|p| p.lock().take()) =>
+                            {
+                                problem
+                            }
                             Some(r) if r.contains("Connect failed:") => {
                                 format!("Couldn't connect to {}.", config.server)
                             }

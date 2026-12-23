@@ -13,7 +13,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread,
@@ -23,15 +23,30 @@ use std::{
 use azalea::protocol::address::{ResolvedAddr, ServerAddr};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
+use tokio::{io::copy_bidirectional, net::TcpStream, sync::oneshot, time::timeout};
 
 use crate::MINECRAFT_VERSION;
 
-const FILE: &str = "ViaProxy-3.5.1.jar";
-const URL: &str =
-    "https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar";
-/// It is run, so it has to be exactly the file that was tested.
-const SHA256: &str = "d2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c";
+/// A program that is run, so it has to be exactly the file that was tested.
+struct Download {
+    path: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+}
+
+const VIAPROXY: Download = Download {
+    path: "ViaProxy-3.5.1.jar",
+    url: "https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar",
+    sha256: "d2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c",
+};
+/// Lets the bots sign in with their own accounts. See `sign_in`.
+const OPEN_AUTH_MOD: Download = Download {
+    path: "plugins/ViaProxyOpenAuthMod-1.0.2.jar",
+    url: "https://github.com/ViaVersionAddons/ViaProxyOpenAuthMod/releases/download/v1.0.2/ViaProxyOpenAuthMod-1.0.2.jar",
+    sha256: "95085aac381ae92fc45d476732958b826254be4fbe2876f2d8b619b2373898fe",
+};
+/// What ViaProxy logs just before it asks a bot to sign in.
+const SIGN_IN: &str = "Trying to join online mode server";
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const OLDEST_JAVA: u32 = 17;
 /// Separates the parts of the address that ViaProxy reads.
@@ -107,6 +122,7 @@ pub fn is_known(version: &str) -> bool {
 pub struct Translator {
     child: Mutex<Child>,
     ended: Arc<AtomicBool>,
+    lines: Lines,
     address: SocketAddr,
     /// Windows ends what is in here when this app is gone.
     #[cfg(windows)]
@@ -147,8 +163,38 @@ impl Translator {
         !self.ended.load(Ordering::Relaxed)
     }
 
-    /// Where a bot connects to reach the server.
-    pub fn address_of(&self, server: &ServerAddr, version: &str) -> ResolvedAddr {
+    /// Connects to ViaProxy for one bot. The bot goes to the address, which
+    /// passes everything on. That way we know the port that ViaProxy sees.
+    pub async fn connect(
+        &self,
+        server: &ServerAddr,
+        version: &str,
+    ) -> std::io::Result<(ResolvedAddr, Arc<Line>)> {
+        let mut proxy = TcpStream::connect(self.address).await?;
+        proxy.set_nodelay(true)?;
+        let line = Arc::new(Line {
+            port: proxy.local_addr()?.port(),
+            sign_ins: Default::default(),
+        });
+        {
+            let mut lines = self.lines.lock();
+            lines.retain(|l| l.strong_count() > 0);
+            lines.push(Arc::downgrade(&line));
+        }
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let address = listener.local_addr()?;
+        tokio::spawn(async move {
+            let Ok(Ok((mut bot, _))) = timeout(Duration::from_secs(30), listener.accept()).await
+            else {
+                return;
+            };
+            let _ = bot.set_nodelay(true);
+            let _ = copy_bidirectional(&mut bot, &mut proxy).await;
+        });
+        Ok((self.address_of(server, version, address), line))
+    }
+
+    fn address_of(&self, server: &ServerAddr, version: &str, socket: SocketAddr) -> ResolvedAddr {
         let version = match version {
             AUTOMATIC => AUTOMATIC_NAME,
             version => version,
@@ -159,8 +205,45 @@ impl Translator {
                 host: format!("localhost{BELL}{host}:{port}{BELL}{version}"),
                 port: *port,
             },
-            socket: self.address,
+            socket,
         }
+    }
+}
+
+type Lines = Arc<Mutex<Vec<Weak<Line>>>>;
+
+/// A bot's connection to ViaProxy.
+pub struct Line {
+    port: u16,
+    sign_ins: AtomicU32,
+}
+
+impl Line {
+    /// How often ViaProxy logged that the server wants the bot to sign in.
+    pub fn sign_ins(&self) -> u32 {
+        self.sign_ins.load(Ordering::SeqCst)
+    }
+
+    /// Reads a line of ViaProxy's log. Servers can't write this one: they don't
+    /// know the port.
+    fn read(&self, log: &str) {
+        if log.contains(&format!("[AUTH] (127.0.0.1:{} |", self.port)) && log.contains(SIGN_IN) {
+            self.sign_ins.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Line {
+    pub fn for_test(sign_ins: u32) -> Self {
+        Self {
+            port: 1234,
+            sign_ins: sign_ins.into(),
+        }
+    }
+
+    pub fn set_for_test(&self, sign_ins: u32) {
+        self.sign_ins.store(sign_ins, Ordering::SeqCst);
     }
 }
 
@@ -213,10 +296,12 @@ impl Translators {
                  Install it from https://adoptium.net and connect again."
             )
         })?;
-        let jar = self.dir.join(FILE);
-        if !is_right_file(&jar) {
+        if !VIAPROXY.is_in(&self.dir) {
             say("Downloading ViaProxy (53 MB), which translates between Minecraft versions");
-            self.download(&jar)?;
+            VIAPROXY.fetch(&self.dir)?;
+        }
+        if !OPEN_AUTH_MOD.is_in(&self.dir) {
+            OPEN_AUTH_MOD.fetch(&self.dir)?;
         }
         say("Starting ViaProxy");
         let failed = |e: std::io::Error| format!("ViaProxy couldn't be started: {e}");
@@ -234,10 +319,11 @@ impl Translators {
         let child = command
             .current_dir(&self.dir)
             .arg("-jar")
-            .arg(FILE)
+            .arg(VIAPROXY.path)
             .arg("cli")
             .args(["--bind-address", &address.to_string()])
             .args(["--wildcard-domain-handling", "INTERNAL"])
+            .args(["--auth-method", "OPENAUTHMOD"])
             // Never used, as each bot says where it wants to go.
             .args(["--backend-address", "127.0.0.1:1"])
             .stdin(Stdio::piped())
@@ -247,11 +333,13 @@ impl Translators {
             .map_err(failed)?;
         // From here on it is ended on every way out.
         let ended = Arc::new(AtomicBool::new(false));
+        let lines = Lines::default();
         let translator = Translator {
             #[cfg(windows)]
             _job: end_with_us(&child),
             child: child.into(),
             ended: ended.clone(),
+            lines: lines.clone(),
             address,
         };
         let output = translator.child.lock().stdout.take();
@@ -263,6 +351,9 @@ impl Translators {
                 let Ok(line) = line else { continue };
                 if line.contains("Finished mapping loading") {
                     let _ = tx.send(Ok(()));
+                }
+                for bot in lines.lock().iter().filter_map(Weak::upgrade) {
+                    bot.read(&line);
                 }
                 last.push_back(line);
                 if last.len() > 3 {
@@ -277,8 +368,14 @@ impl Translators {
             .unwrap_or_else(|_| Err("ViaProxy took too long to start.".into()))?;
         Ok(translator)
     }
+}
 
-    fn download(&self, jar: &Path) -> Result<(), String> {
+impl Download {
+    fn is_in(&self, dir: &Path) -> bool {
+        fs::read(dir.join(self.path)).is_ok_and(|file| checksum(&file) == self.sha256)
+    }
+
+    fn fetch(&self, dir: &Path) -> Result<(), String> {
         let failed = |e: &dyn std::fmt::Display| format!("Couldn't download ViaProxy: {e}");
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -290,17 +387,18 @@ impl Translators {
                     .connect_timeout(Duration::from_secs(20))
                     .read_timeout(Duration::from_secs(30))
                     .build()?;
-                let response = client.get(URL).send().await?;
+                let response = client.get(self.url).send().await?;
                 response.error_for_status()?.bytes().await
             })
             .map_err(|e| failed(&e))?;
-        if checksum(&file) != SHA256 {
+        if checksum(&file) != self.sha256 {
             return Err(failed(&"it isn't the file that was expected"));
         }
+        let jar = dir.join(self.path);
         let part = jar.with_extension("part");
-        fs::create_dir_all(&self.dir)
+        fs::create_dir_all(jar.parent().unwrap_or(dir))
             .and_then(|()| fs::write(&part, &file))
-            .and_then(|()| fs::rename(&part, jar))
+            .and_then(|()| fs::rename(&part, &jar))
             .map_err(|e| failed(&e))
     }
 }
@@ -308,10 +406,6 @@ impl Translators {
 fn checksum(file: &[u8]) -> String {
     let sum = Sha256::digest(file);
     sum.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn is_right_file(jar: &Path) -> bool {
-    fs::read(jar).is_ok_and(|file| checksum(&file) == SHA256)
 }
 
 /// A command that doesn't open a window on Windows.
@@ -440,9 +534,23 @@ mod tests {
     #[test]
     fn a_wrong_file_is_noticed() {
         let dir = tempfile::tempdir().unwrap();
-        let jar = dir.path().join(FILE);
-        assert!(!is_right_file(&jar));
-        fs::write(&jar, "something else").unwrap();
-        assert!(!is_right_file(&jar));
+        assert!(!VIAPROXY.is_in(dir.path()));
+        fs::write(dir.path().join(VIAPROXY.path), "something else").unwrap();
+        assert!(!VIAPROXY.is_in(dir.path()));
+    }
+
+    #[test]
+    fn sign_ins_are_seen_in_the_log() {
+        let line = Line::for_test(0);
+        let log = |port: u16, text: &str| {
+            line.read(&format!(
+                "[12:00:00] [Netty EPOLL Client IO #0/INFO] (ViaProxy) [AUTH] \
+                 (127.0.0.1:{port} | Tester) {text}"
+            ));
+            line.sign_ins()
+        };
+        assert_eq!(log(1234, "Filling player data"), 0);
+        assert_eq!(log(12345, SIGN_IN), 0);
+        assert_eq!(log(1234, SIGN_IN), 1);
     }
 }

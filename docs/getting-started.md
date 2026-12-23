@@ -91,16 +91,17 @@ Bots speak Minecraft 26.4.1. For a server with another version, from 1.8 up, cho
 it under **Settings > Minecraft version**. Not sure which one it is? Choose **Same as
 the server**. You can also give one bot its own version when you add or edit it.
 
-This needs two things:
-
-- **Java 17 or newer** on your computer. You can get it from
-  [adoptium.net](https://adoptium.net).
-- **A server that lets bots in with only a username.** Bots with a Microsoft account
-  can only join 26.4.1 servers for now.
+This needs **Java 17 or newer** on your computer. You can get it from
+[adoptium.net](https://adoptium.net).
 
 The first time, the app downloads [ViaProxy](https://github.com/ViaVersion/ViaProxy)
-(53 MB), a separate program that translates between Minecraft versions. After that,
-a bot needs a few seconds longer to join.
+(53 MB) and its add-on
+[OpenAuthMod](https://github.com/ViaVersionAddons/ViaProxyOpenAuthMod). ViaProxy is a
+separate program that translates between Minecraft versions. After that, a bot needs a
+few seconds longer to join.
+
+Bots with a Microsoft account work too. ViaProxy runs on your own computer and never
+gets the account: the app itself tells Mojang that the bot is joining.
 
 Things that don't exist in the older version, such as newer blocks, don't work there.
 On servers before 1.17, moving items, trading and crafting take a bit longer.

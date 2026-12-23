@@ -6,6 +6,7 @@ mod bot;
 mod console;
 mod manager;
 mod script;
+mod sign_in;
 mod store;
 mod surroundings;
 mod trade;

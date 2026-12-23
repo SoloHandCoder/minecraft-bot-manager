@@ -107,8 +107,8 @@ jobs:
       # Installed apps read this to find out about a new version.
       - name: Describe the update
         run: |
-          if ! ls *.sig > /dev/null 2>&1; then
-            echo "::warning::There is no TAURI_SIGNING_PRIVATE_KEY secret, so installed apps can't update to this version."
+          if [ "$(ls *.sig 2> /dev/null | wc -l)" != 3 ]; then
+            echo "::warning::Not every installer is signed (is there a TAURI_SIGNING_PRIVATE_KEY secret?), so installed apps can't update to this version."
             exit
           fi
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"

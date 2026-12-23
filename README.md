@@ -69,6 +69,7 @@ Azalea follows the newest Minecraft version. To move to a newer one, change `rev
 in `core/Cargo.toml` to a later Azalea commit and fix whatever stops compiling.
 
 Bots join other Minecraft versions through
-[ViaProxy](https://github.com/ViaVersion/ViaProxy), a separate program under the
-GPLv3 licence. It isn't part of this app: the app downloads it from its GitHub page
-the first time someone chooses another version.
+[ViaProxy](https://github.com/ViaVersion/ViaProxy) and its add-on
+[OpenAuthMod](https://github.com/ViaVersionAddons/ViaProxyOpenAuthMod), a separate
+program under the GPLv3 licence. They aren't part of this app: the app downloads them
+from their GitHub pages the first time someone chooses another version.
