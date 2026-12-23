@@ -497,16 +497,27 @@ Type: Condition
 Since: 0.1.1
 
 ```pattern
-%place% is [not] within %number% [blocks] [of %place%]
+%place% is [not] within %number% [blocks] [(of|from|around) %place%]
+%place% is [not] in [a] [horizontal|cube|cylinder] radius [of] %number% [blocks] [(of|around) %place%]
+%place% is [not] (nearby|near %place%)
 ```
 
-True if something is that close to the bot, or to the place you give.
+True if something is that close to the bot, or to the place you give. Near means within 16 blocks. The shapes are explained at "Shapes and heights".
 
 ### Monster warning
 
 ```sk
 if nearest monster is within 10 blocks:
 	say "Watch out!"
+```
+
+### In a radius
+
+```sk
+if any player is in radius 10 of bot:
+	say "Hello there"
+if nearest cow is nearby:
+	print "There is a cow around here"
 ```
 
 ### Stay near home
@@ -1556,9 +1567,13 @@ Since: 0.1.1
 [the] nearest (player|monster|villager|mob)
 [the] nearest %profession%
 [the] nearest dropped %item%
+[the] (nearest|closest) %kinds% [[relative] to %place%] [%area%]
+[the] (nearest|closest|furthest) %number% %kinds% [to %place%] [%area%]
 ```
 
 The nearest block, mob, player, villager or dropped item. Looks 64 blocks away unless you say otherwise. Not set if there is none.
+
+With a number it gives a list. Write `or` to look for several kinds at once. The nearest cow to a cow is another cow, not itself. For what can stand for an area, see "In radius".
 
 ### A block
 
@@ -1586,6 +1601,15 @@ set {_wanted} to "emerald ore"
 mine nearest {_wanted}
 ```
 
+### Several kinds, and near another place
+
+```sk
+mine nearest coal ore or iron ore
+go to nearest chest to {home}
+loop nearest 5 cows to bot:
+	print distance to loop-cow
+```
+
 ## All
 
 Type: Expression
@@ -1593,9 +1617,10 @@ Since: 0.1.1
 
 ```pattern
 all [the] %kind% [within %number% [blocks]]
+all [[of] the] %kinds% [%area%]
 ```
 
-Everything of a kind, nearest first. Looks 64 blocks away unless you say otherwise.
+Everything of a kind, nearest first. Looks 64 blocks away unless you say otherwise. `mobs` are all creatures except players, and `entities` are players, mobs, boats and the like, but not dropped items. For what can stand for an area, see "In radius".
 
 ### Count cows
 
@@ -2138,6 +2163,7 @@ Since: 0.1.1
 ```pattern
 loop-(value|index|number)
 loop-(block|player|item|entity|villager|monster|trade)
+loop-(mob|animal|ore|log|crop|location|distance|%block name%|%mob name%)
 ```
 
 The current thing in a loop, and its place in the list. After looping a kind of thing you can use its name, such as `loop-block`.
@@ -2802,4 +2828,606 @@ say "Hello"
 
 ```sk
 wait 5 seconds # give the server some time
+```
+
+## In radius
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all [[of] the]] %kinds% (in|within) [a] radius [of] %number% [blocks] [(of|around|from) %place%]
+[all [[of] the]] %kinds% within %number% [blocks] [(of|around|from) %place%]
+[all [[of] the]] %kinds% in a %number% block radius [(of|around) %place%]
+[all [[of] the]] %kinds% around %place% [in radius %number%]
+nearby %kinds%
+%kinds% (nearby|near %place%)
+```
+
+Everything of a kind around the bot, or around a place, mob or player, nearest first. A kind is `players`, `entities`, `mobs`, `monsters`, `animals`, `villagers`, `items`, `blocks` or the name of any block or mob. Join several with commas, `and` or `or`. `nearby` and `near` look 16 blocks away.
+
+As in Skript, `blocks in radius 5` has the air in it too. `nearby blocks` and `solid blocks in radius 5` don't.
+
+A bot only knows about what the server has sent it: mobs and players up to a few dozen blocks away, and the chunks around it. The bot itself is never in the list. Blocks can be looked for up to 128 blocks away and 50,000 at a time. If there are more, the line fails and says so.
+
+### Greet everyone close by
+
+```sk
+loop all players in radius 10 of bot:
+	send "Hi, you are at %loop-player's position%" to loop-player
+```
+
+### Look around something else
+
+```sk
+set {_target} to nearest villager
+if amount of monsters within 15 blocks of {_target} is at least 1:
+	say "The villager is in danger!"
+```
+
+### Several kinds at once
+
+```sk
+loop cows, pigs and sheep in radius 30 of bot:
+	print "%loop-entity% is %distance to loop-entity% blocks away"
+```
+
+### Blocks around the bot
+
+```sk
+loop blocks in radius 3 of bot where [block input is not air]:
+	print "%loop-block% at %loop-block's position%"
+```
+
+## Shapes and heights
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%kinds% in [a] (radius|sphere) [of] %number% [(of|around) %place%]
+%kinds% in [a] cube [radius] [of] %number% [(of|around) %place%]
+%kinds% in [a] (horizontal radius|disc|circle) [of] %number% [(of|around) %place%]
+%kinds% in [a] cylinder [radius] [of] %number% [(of|around) %place%]
+%kinds% [%area%] between y %number% and %number%
+%kinds% [%area%] (at|above|below) y %number%
+```
+
+Which part of the world to look through. A radius is round. A cube reaches the same number of blocks in every direction, corners too. A horizontal radius looks only at the same height as its middle, and a cylinder looks at every height. The y parts can follow any of them.
+
+### Only where diamonds are
+
+```sk
+loop any diamond ore in cylinder radius 40 of bot between y -60 and -50:
+	print loop-block's position
+```
+
+### The floor around the bot
+
+```sk
+set {_floor::*} to blocks in horizontal radius 2 of block below bot
+print "The bot stands among %{_floor::*}%"
+```
+
+### Everything in a box
+
+```sk
+print amount of stone in cube radius 4 of bot
+print amount of ores in radius 30 below y 0
+```
+
+## Nearest by number
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (1st|2nd|3rd|...) nearest %kinds% [to %place%] [%area%]
+[the] (second|third|fourth|fifth) nearest %kinds% [to %place%] [%area%]
+[the] (furthest|farthest) %kinds% [to %place%] [%area%]
+%number% (nearest|closest|furthest) %kinds% [to %place%] [%area%]
+```
+
+Not the nearest, but the one after it, the one furthest away, or the first few.
+
+### If the nearest chest is full
+
+```sk
+open 2nd nearest chest
+put all cobblestone in chest
+close chest
+```
+
+### Three trees
+
+```sk
+loop 3 nearest oak logs:
+	mine loop-block
+```
+
+### Far away from the others
+
+```sk
+follow furthest player in radius 50 of bot for 1 minute
+```
+
+## Weakest and strongest
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] (weakest|strongest) %kinds% [%area%]
+[the] (lowest|highest) %kinds% [%area%]
+```
+
+The mob or player with the least or most health, or the thing lowest down or highest up.
+
+### Finish off the weak
+
+```sk
+attack weakest monster in radius 8 of bot
+```
+
+### The top of a tree
+
+```sk
+print highest oak log in radius 10 of bot's y
+```
+
+## Visible, exposed and surface
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[all [the]] visible %kinds% [%area%]
+%kinds% [that] [the] bot can see [%area%]
+%kinds% [%area%] in (view|sight)
+[all [the]] exposed %blocks% [%area%]
+[all [the]] surface %blocks% [%area%]
+```
+
+Visible things have nothing between them and the bot's eyes. Which way the bot faces makes no difference, and it sees through glass. Exposed blocks touch air on at least one side. Surface blocks have nothing but air above them. These words also work after `nearest`.
+
+### Where are the players it can see?
+
+```sk
+set {places::*} to locations of all visible players in radius 50 of bot
+loop {places::*}:
+	print "Someone is at %loop-value%"
+```
+
+### Ore without digging
+
+```sk
+mine nearest exposed coal ore within 30 blocks
+```
+
+### Hide from monsters
+
+```sk
+if any monster is visible to bot:
+	say "I can see a %nearest monster that bot can see%!"
+```
+
+## Is visible
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%entity/block% is [not] visible [to bot]
+%entity/block% is [not] in (view|sight)
+```
+
+True if nothing stands between the bot's eyes and a mob, player or block. Of a list, all have to be visible.
+
+### Only fight what it sees
+
+```sk
+if nearest zombie is visible:
+	attack nearest zombie
+```
+
+### Lost sight
+
+```sk
+if nearest player is not visible to bot:
+	say "Where did you go?"
+```
+
+## Is looking at
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%player% is [not] looking at (bot|%place%)
+%players% [%area%] looking at (bot|%place%)
+```
+
+True if a player looks straight at the bot, or at a mob, block or place, with nothing in between. The second line gives a list of those who do. Mobs turn their heads without the server saying so clearly, so this is only reliable for players.
+
+### Staring is rude
+
+```sk
+if nearest player is looking at bot:
+	say "What are you looking at?"
+```
+
+### Everyone who watches
+
+```sk
+loop players in radius 20 of bot looking at bot:
+	send "I see you" to loop-player
+```
+
+## Any, every and none
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+any %kind% [%area%] (is|has|...) ...
+(every|each) %kind% [%area%] (is|has|...) ...
+no %kind% [%area%] (is|has|...) ...
+(any|all|none) of %list% (is|are|has|...) ...
+(any|no) %kind% [%area%]
+```
+
+Checks each thing in a list. Any needs one for which it is true, every needs all of them, and none needs there to be nothing for which it is true. An empty list has none for which it is true, so every is false for it too.
+
+### Somebody is close
+
+```sk
+if any player is in radius 10 of bot:
+	stop moving
+```
+
+### All of a list
+
+```sk
+add 4, 8 and 15 to {scores::*}
+if all of {scores::*} are more than 3:
+	say "Well done everyone"
+if none of {scores::*} is more than 20:
+	say "Nobody got more than 20"
+```
+
+### Nobody around
+
+```sk
+if no player is in radius 30 of bot:
+	stop script
+```
+
+## There is
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+there (is|are|isn't|aren't) [a|an|any|no] %kind% [%area%]
+there (is|are) [at least|at most|more than|less than] %number% %kinds% [%area%]
+[the] radius [of] %number% (of|around) %place% (contains|doesn't contain) [a|an|any|no] %kind%
+```
+
+Whether something is around. Looks 64 blocks away unless you say otherwise.
+
+### Count monsters
+
+```sk
+if there are at least 3 monsters in radius 12 of bot:
+	say "Too many of them, I'm leaving"
+	go to {home}
+```
+
+### Wait for someone
+
+```sk
+wait until radius 10 of bot contains a player for up to 5 minutes
+say "At last!"
+```
+
+### Water for the farm
+
+```sk
+if there is no water within 4 blocks of bot:
+	say "Too dry here"
+```
+
+## Is a kind of thing
+
+Type: Condition
+Since: 0.2.0
+
+```pattern
+%entity% is [not] (a player|a monster|an animal|a mob) [or ...]
+%block% is [not] (an ore|a log|ripe|fully grown)
+```
+
+Whether something belongs to a group.
+
+### Leave players alone
+
+```sk
+loop entities in radius 5 of bot:
+	if loop-entity is not a player:
+		print "%loop-entity% isn't a player"
+```
+
+### Only harvest what is ready
+
+```sk
+loop all wheat within 10 blocks:
+	if loop-block is fully grown:
+		mine loop-block
+```
+
+## Filter
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% (where|that match) \[%condition%\]
+%list% (where|that match) (%condition%)
+%list% whose %property% (is|contains|...) ...
+%kinds% that (is|are|has|...) ...
+```
+
+Only the things in a list for which a condition is true. Inside the brackets `input` is the thing being looked at.
+
+### Players by name
+
+```sk
+loop all players where [input's name contains "bot"]:
+	print "%loop-player% may be a bot"
+```
+
+### Farmland with nothing on it
+
+```sk
+set {empty::*} to farmland in radius 10 of bot where [block above block input is air]
+print "%amount of {empty::*}% places to plant"
+```
+
+### Hurt animals
+
+```sk
+print all cows whose health is less than 5
+go to nearest villager that is within 20 blocks of {home}
+```
+
+### A list of numbers
+
+```sk
+add 3, 12 and 25 to {numbers::*}
+print {numbers::*} where [input is more than 10]
+```
+
+## Input
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[%type%] input
+input index
+```
+
+The thing a filter is looking at, and its index in the list. In a filter over blocks, mobs or items you can also write just `block`, `entity` or `item`.
+
+### Leave out some
+
+```sk
+loop {homes::*} where [input index is not "secret"]:
+	print "%loop-index%: %loop-value%"
+```
+
+### Say what it is
+
+```sk
+print entities in radius 20 where [entity input is not a player]
+```
+
+## Except
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% (except|excluding|other than) %things%
+```
+
+A list without some of the things in it. Give names of players, kinds of mobs or blocks, or a variable.
+
+### Not the owner
+
+```sk
+follow nearest player except "Steve" for 1 minute
+```
+
+### Everything but dirt
+
+```sk
+loop nearby blocks except dirt, grass block and stone:
+	print loop-block
+```
+
+## Sorted by
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+%list% sorted by distance [(to|from) %place%] [%order%]
+%list% sorted by (health|name|height|amount) [%order%]
+```
+
+A list in another order. It goes from lowest to highest, or the other way round if you add `from highest to lowest`, `in descending order`, `furthest first` or `highest first`.
+
+### Weakest first
+
+```sk
+loop monsters in radius 10 of bot sorted by health:
+	attack loop-monster
+```
+
+### From the top down
+
+```sk
+loop oak logs in radius 6 of bot sorted by height from highest to lowest:
+	print loop-block's y
+```
+
+### Closest to home
+
+```sk
+add 10, 64, 10 to {far::*}
+loop all chests sorted by distance to {home}:
+	print loop-block's position
+```
+
+## Properties of a list
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+(locations|positions|names|types|healths|amounts|jobs) of %list%
+(location|name|type|health|...) of %list%
+```
+
+The same property of everything in a list, in the same order.
+
+### Where everyone is
+
+```sk
+print locations of all players in radius 50 of bot
+```
+
+### Who is here
+
+```sk
+say "Hello %names of all players in radius 20 of bot%"
+```
+
+## Distances
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+distances (to|of) %list% [from %place%]
+```
+
+How far each thing in a list is from the bot, or from another place.
+
+### To every cow
+
+```sk
+print distances to all cows
+```
+
+### From home
+
+```sk
+set {far::*} to distances of all players from {home}
+print {far::*}
+```
+
+## Groups of blocks
+
+Type: Type
+Since: 0.2.0
+
+```pattern
+ores|logs|leaves|planks|wool|beds|doors|signs|saplings|flowers|...
+any %block%
+containers
+crops
+(ripe|fully grown) %crop%
+(water|lava) sources
+```
+
+Blocks that belong together. The last part of a block's name stands for all blocks that end like that, so `ores` are all kinds of ore and `beds` are beds of every colour. `any diamond ore` is also the one in deepslate. Containers are chests, barrels, hoppers and shulker boxes. Sources are water or lava that doesn't flow, which is what a bucket needs.
+
+### Any ore
+
+```sk
+mine nearest ore within 20 blocks
+```
+
+### Harvest a field
+
+```sk
+loop ripe crops in radius 15 of bot:
+	mine loop-block
+collect items
+```
+
+### Water for a bucket
+
+```sk
+go to nearest water source
+```
+
+## Vein and tree
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] vein (of|at) %block%
+[the] [whole] tree (at|of) %block%
+[all [the]] (blocks connected to|connected blocks of) %block%
+```
+
+All blocks of the same kind that touch each other, starting from one of them. Corners count too. A vein also has the same ore in deepslate. A tree is its logs, from the bottom up, and has to start at a log. This stops at 1024 blocks.
+
+### A whole vein
+
+```sk
+set {vein::*} to vein of nearest coal ore
+loop {vein::*}:
+	mine loop-value
+```
+
+### Cut down a tree
+
+```sk
+mine whole tree at nearest log
+collect items
+```
+
+### How big is it?
+
+```sk
+print amount of blocks connected to nearest clay
+```
+
+## Free spot
+
+Type: Expression
+Since: 0.2.0
+
+```pattern
+[the] nearest (free spot|place to stand) [to %place%] [%area%]
+[all [the]] (free spots|places to stand) [%area%]
+```
+
+Places where a bot fits: air for its feet and its head, with something to stand on.
+
+### Next to a chest
+
+```sk
+go to nearest free spot to nearest chest
+```
+
+### Somewhere to go
+
+```sk
+go to random element of free spots in radius 10 of bot
 ```

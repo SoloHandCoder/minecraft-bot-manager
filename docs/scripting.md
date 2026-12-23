@@ -215,6 +215,11 @@ Bots only see the part of the world the server has sent them.
 | `nearest oak log` | The nearest block or mob of a kind. Looks 64 blocks away; add `within 20 blocks` to change that |
 | `all cows within 30 blocks` | A list, nearest first |
 | `nearest player`, `nearest monster`, `nearest villager`, `nearest farmer` | |
+| `players in radius 10 of bot`, `ores within 20 blocks of {home}` | A list of what is around a place |
+| `nearest 3 cows`, `2nd nearest chest`, `furthest player` | |
+| `visible players`, `exposed ores in radius 20` | In plain view, or touching air |
+| `all players where [input's health < 10]`, `nearest player except "Steve"` | Leaves out the rest |
+| `locations of all players`, `all cows sorted by health` | |
 | `nearest dropped item`, `nearest dropped diamond` | |
 | `player named "Steve"` | A player the bot can see |
 | `bot's health`, `food`, `level`, `name`, `position`, `inventory`, `held item` | |

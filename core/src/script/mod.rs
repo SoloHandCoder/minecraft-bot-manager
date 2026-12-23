@@ -7,6 +7,7 @@ mod ast;
 mod interp;
 mod lexer;
 mod names;
+mod near;
 mod parser;
 mod value;
 mod world;
